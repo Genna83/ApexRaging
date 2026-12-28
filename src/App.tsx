@@ -64,6 +64,10 @@ const initialHud: HudState = {
   abilityActive: false,
   boostCharge: 0,
   maxSpeed: 120,
+  activePowerUp: null,
+  powerUpRemaining: 0,
+  missileAmmo: 0,
+  slipstream: false,
   gameOver: false,
   finished: false,
   notice: '',
@@ -963,6 +967,32 @@ export default function App() {
           <div className={`collision-message ${hud.collision ? 'visible' : ''}`}>COLLISIONE!</div>
           {hud.notice && <div className="game-notice hud" role="status">{hud.notice}</div>}
 
+          {(hud.activePowerUp || hud.missileAmmo > 0 || hud.slipstream) && (
+            <div className="powerup-hud hud">
+              {hud.activePowerUp === 'turbo' && (
+                <div className="powerup-pill turbo">
+                  ⚡ TURBO <strong>{hud.powerUpRemaining.toFixed(1)}s</strong>
+                </div>
+              )}
+              {hud.activePowerUp === 'ghost' && (
+                <div className="powerup-pill ghost">
+                  👻 FANTASMA <strong>{hud.powerUpRemaining.toFixed(1)}s</strong>
+                </div>
+              )}
+              {hud.missileAmmo > 0 && (
+                <button
+                  type="button"
+                  className="powerup-pill missile"
+                  onClick={() => gameRef.current?.fireMissile()}
+                  title="Lancia missile (F / E)"
+                >
+                  🚀 MISSILI ×{hud.missileAmmo} <kbd>F</kbd>
+                </button>
+              )}
+              {hud.slipstream && <div className="powerup-pill slip">💨 SCIA</div>}
+            </div>
+          )}
+
           <aside className="minimap-panel panel hud" aria-label="Radar tracciato">
             <span className="panel-label">RADAR</span>
             <svg viewBox="0 0 120 136" className="minimap-svg">
@@ -1126,6 +1156,11 @@ export default function App() {
             <div className="touch-cluster left">
               <button type="button" className="touch-btn" {...bindTouch('left')}>◀</button>
               <button type="button" className="touch-btn" {...bindTouch('right')}>▶</button>
+              {hud.missileAmmo > 0 && (
+                <button type="button" className="touch-btn fire" {...bindTouch('fire')}>
+                  🚀 {hud.missileAmmo}
+                </button>
+              )}
             </div>
             <div className="touch-cluster right">
               <button type="button" className="touch-btn small" {...bindTouch('handbrake')}>DRIFT</button>

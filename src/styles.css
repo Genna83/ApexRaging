@@ -2359,3 +2359,78 @@ kbd {
     font-size: 10px;
   }
 }
+
+/* Power-up HUD pills & mobile missile fire button */
+.powerup-hud {
+  position: fixed;
+  z-index: 14;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.powerup-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #fff;
+  background: rgba(12, 22, 30, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
+  backdrop-filter: blur(6px);
+}
+
+.powerup-pill.turbo {
+  border-color: #00e5ff;
+  color: #00e5ff;
+  box-shadow: 0 0 14px rgba(0, 229, 255, 0.35);
+}
+
+.powerup-pill.ghost {
+  border-color: #c06cff;
+  color: #e6b8ff;
+  box-shadow: 0 0 14px rgba(192, 108, 255, 0.35);
+}
+
+.powerup-pill.missile {
+  pointer-events: auto;
+  cursor: pointer;
+  border-color: #ff4d26;
+  color: #ffd166;
+  background: rgba(45, 14, 12, 0.9);
+  box-shadow: 0 0 14px rgba(255, 77, 38, 0.4);
+}
+
+.powerup-pill.missile kbd {
+  padding: 1px 5px;
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 3px;
+}
+
+.powerup-pill.slip {
+  border-color: #5ce1e6;
+  color: #5ce1e6;
+}
+
+.touch-btn.fire {
+  background: rgba(255, 77, 38, 0.88);
+  border-color: #ffd166;
+  color: #fff;
+  box-shadow: 0 0 12px rgba(255, 77, 38, 0.55);
+}
+
+@media (pointer: coarse) {
+  .powerup-hud {
+    bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+}

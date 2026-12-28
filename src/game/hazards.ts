@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RoadHazardType } from './types';
+import { PowerUpType, RoadHazardType } from './types';
 
 export function makeRoadHazard(type: RoadHazardType) {
   const group = new THREE.Group();
@@ -115,4 +115,58 @@ export function makeRoadHazard(type: RoadHazardType) {
     group.add(highlight);
   }
   return group;
+}
+
+export function makeRoadPowerUp(type: PowerUpType) {
+  const group = new THREE.Group();
+  const palette =
+    type === 'turbo'
+      ? { primary: 0x00e5ff, secondary: 0xffd166 }
+      : type === 'ghost'
+        ? { primary: 0xc06cff, secondary: 0x7af8ff }
+        : { primary: 0xff4d26, secondary: 0xffb830 };
+
+  const padMat = new THREE.MeshBasicMaterial({
+    color: palette.primary,
+    transparent: true,
+    opacity: 0.34,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const pad = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.35, 24), padMat);
+  pad.rotation.x = -Math.PI / 2;
+  pad.position.y = 0.08;
+  group.add(pad);
+
+  const coreGeo =
+    type === 'turbo'
+      ? new THREE.OctahedronGeometry(0.72, 0)
+      : type === 'ghost'
+        ? new THREE.IcosahedronGeometry(0.68, 0)
+        : new THREE.ConeGeometry(0.55, 1.45, 8);
+  const coreMat = new THREE.MeshStandardMaterial({
+    color: palette.primary,
+    emissive: palette.primary,
+    emissiveIntensity: 2.2,
+    roughness: 0.2,
+    metalness: 0.45,
+    transparent: type === 'ghost',
+    opacity: type === 'ghost' ? 0.82 : 1,
+  });
+  const core = new THREE.Mesh(coreGeo, coreMat);
+  core.position.y = 1.25;
+  if (type === 'missile') core.rotation.x = -Math.PI / 4;
+  group.add(core);
+
+  const ringMat = new THREE.MeshStandardMaterial({
+    color: palette.secondary,
+    emissive: palette.secondary,
+    emissiveIntensity: 1.9,
+    roughness: 0.25,
+  });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.98, 0.075, 8, 24), ringMat);
+  ring.position.y = 1.25;
+  group.add(ring);
+
+  return { group, core, ring };
 }

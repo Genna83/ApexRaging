@@ -13,7 +13,7 @@ import {
   distanceToSegment,
   wrapAround,
 } from './geometry';
-import { makeRoadHazard } from './hazards';
+import { makeRoadHazard, makeRoadPowerUp } from './hazards';
 import {
   applyGlobalLightingBlend,
   BIOME_LIGHTING,
@@ -64,13 +64,15 @@ import {
   MinimapState,
   MUSIC_TRACKS,
   MusicTrackId,
-  Particle,
+    Particle,
+  PowerUpType,
   RaceCar,
   ROAD_END_Z,
   ROAD_HALF_WIDTH,
   ROAD_START_Z,
   RoadHazard,
   RoadHazardType,
+  RoadPowerUp,
   StartOptions,
   TRANSITION_ZONE_END,
   VirtualControl,
@@ -117,12 +119,31 @@ export class RacingGame {
     right: false,
     handbrake: false,
     boost: false,
+    fire: false,
   };
   private mode: CameraMode = 'chase';
   private clock = new THREE.Clock();
   private particles: Particle[] = [];
   private atmosphereEffects: AtmosphereEffect[] = [];
   private roadHazards: RoadHazard[] = [];
+  private roadPowerUps: RoadPowerUp[] = [];
+  private turboTimer = 0;
+  private ghostPowerTimer = 0;
+  private ghostVisualApplied = false;
+  private missileAmmo = 0;
+  private activeMissiles: {
+    mesh: THREE.Group;
+    heading: number;
+    speed: number;
+    life: number;
+    target: RaceCar | null;
+  }[] = [];
+  private explosionParticles: {
+    mesh: THREE.Mesh;
+    vel: THREE.Vector3;
+    life: number;
+    maxLife: number;
+  }[] = [];
   private collisionTimer = 0;
   private lap = 1;
   private lapStart = performance.now();
@@ -272,6 +293,9 @@ export class RacingGame {
   setVirtualControl(control: VirtualControl, active: boolean) {
     this.audio.ensureAudio();
     this.virtualControls[control] = active;
+    if (control === 'fire' && active) {
+      this.fireMissile();
+    }
   }
 
   setPaused(paused: boolean) {
@@ -288,6 +312,7 @@ export class RacingGame {
         right: false,
         handbrake: false,
         boost: false,
+        fire: false,
       };
     } else {
       if (this.pauseStartedAt > 0) {
@@ -320,6 +345,7 @@ export class RacingGame {
       right: false,
       handbrake: false,
       boost: false,
+      fire: false,
     };
     this.player.speed = 0;
     this.aiCars.forEach((car) => { car.speed = 0; });
@@ -573,6 +599,44 @@ export class RacingGame {
         radius: type === 'ramp' ? 2.4 : type === 'ice' ? 2.35 : type === 'puddle' ? 2.1 : 1.7,
       });
     }
+    this.createRoadPowerUps(levelIndex, environment);
+  }
+
+  private createRoadPowerUps(levelIndex: number, environment: THREE.Group) {
+    const spots: { z: number; lane: number; side?: -1 | 1; type: PowerUpType }[] = [
+      { z: 625, lane: 0, type: 'turbo' },
+      { z: 530, lane: -3.8, type: 'missile' },
+      { z: 435, lane: 3.8, type: 'ghost' },
+      { z: 335, lane: -2.2, type: 'turbo' },
+      { z: 235, lane: 3.5, type: 'missile' },
+      { z: 140, lane: -3.5, type: 'ghost' },
+      { z: -65, lane: 0, side: -1, type: 'turbo' },
+      { z: -65, lane: 0, side: 1, type: 'missile' },
+    ];
+
+    spots.forEach((spot, idx) => {
+      const shiftedType: PowerUpType =
+        idx < 6
+          ? (['turbo', 'missile', 'ghost'][(idx + levelIndex) % 3] as PowerUpType)
+          : spot.type;
+      const inFork = spot.z < FORK_ENTRY_Z;
+      const point = inFork
+        ? forkBranchPoint(spot.z, spot.side ?? 1, spot.lane * 0.4, levelIndex)
+        : roadPoint(spot.z, spot.lane, levelIndex);
+      const groundY = roadElevation(point.z, levelIndex);
+      const built = makeRoadPowerUp(shiftedType);
+      built.group.position.set(point.x, groundY + 0.04, point.z);
+      environment.add(built.group);
+      this.roadPowerUps.push({
+        type: shiftedType,
+        environment,
+        group: built.group,
+        core: built.core,
+        ring: built.ring,
+        collected: false,
+        respawnTimer: 0,
+      });
+    });
   }
 
   private bindEvents() {
@@ -617,6 +681,7 @@ export class RacingGame {
     if (event.code === 'KeyM') this.toggleSound();
     if (event.code === 'KeyT') this.cycleMusicTrack();
     if (event.code === 'KeyN') this.advanceLevel(false);
+    if (event.code === 'KeyF' || event.code === 'KeyE') this.fireMissile();
   };
 
   private onKeyUp = (event: KeyboardEvent) => {
@@ -722,6 +787,7 @@ export class RacingGame {
     this.scene.remove(environment);
     this.atmosphereEffects = this.atmosphereEffects.filter((effect) => effect.environment !== environment);
     this.roadHazards = this.roadHazards.filter((hazard) => hazard.environment !== environment);
+    this.roadPowerUps = this.roadPowerUps.filter((pu) => pu.environment !== environment);
     const disposedGeometries = new Set<THREE.BufferGeometry>();
     const disposedMaterials = new Set<THREE.Material>();
     environment.traverse((object) => disposeObjectResources(object, disposedGeometries, disposedMaterials));
@@ -886,6 +952,8 @@ export class RacingGame {
     this.camera.position.add(movement);
     this.controls.target.add(movement);
     this.particles.forEach((particle) => particle.mesh.position.add(movement));
+    this.activeMissiles.forEach((m) => m.mesh.position.add(movement));
+    this.explosionParticles.forEach((p) => p.mesh.position.add(movement));
     if (this.skidMarkMesh && this.skidMarkCount > 0) {
       const offsetMatrix = new THREE.Matrix4().makeTranslation(movement.x, movement.y, movement.z);
       for (let i = 0; i < this.skidMarkCount; i += 1) {
@@ -1294,6 +1362,11 @@ export class RacingGame {
     this.boostActive = false;
     this.slipstreamActive = false;
     this.abilityActive = false;
+    this.turboTimer = 0;
+    this.ghostPowerTimer = 0;
+    this.missileAmmo = 0;
+    this.setPlayerGhostVisual(false);
+    this.clearCombatEntities();
     this.resetCamera(this.mode === 'cockpit' ? 'chase' : this.mode);
     if (this.mode === 'cockpit') this.setCameraMode('chase');
   }
@@ -1376,6 +1449,11 @@ export class RacingGame {
     this.boostActive = false;
     this.slipstreamActive = false;
     this.abilityActive = false;
+    this.turboTimer = 0;
+    this.ghostPowerTimer = 0;
+    this.missileAmmo = 0;
+    this.setPlayerGhostVisual(false);
+    this.clearCombatEntities();
     this.lastThrottleActive = false;
     this.lastUrgentSecond = 11;
     this.worldTime = 0;
@@ -1413,6 +1491,7 @@ export class RacingGame {
       if (justPressed(13)) this.cycleMusicTrack(); // D-Pad Down -> Next music track
       if (justPressed(8)) this.resetPlayer(); // Select/Back -> Reset car
       if (justPressed(9)) this.togglePause(); // Start -> Pause
+      if (justPressed(10) || (justPressed(2) && this.missileAmmo > 0)) this.fireMissile(); // L3 or X with ammo -> Fire missile
     }
 
     const rawSteer = pad.axes[0] ?? 0;
@@ -1545,9 +1624,9 @@ export class RacingGame {
       const recharge = brake || car.driftIntensity > 0.2 ? 24 : 11;
       if (!boostKey) this.boostCharge = clamp(this.boostCharge + recharge * dt, 0, 100);
     }
-    const wantsBoost = canUseShiftBoost && boostKey && this.boostCharge > 2 && accelerate && !airborne;
+    const wantsBoost = (canUseShiftBoost && boostKey && this.boostCharge > 2 && accelerate && !airborne) || this.turboTimer > 0;
     this.boostActive = wantsBoost;
-    if (this.boostActive) {
+    if (this.boostActive && this.turboTimer <= 0) {
       const drainRate = isF1Car ? 30 : 38;
       this.boostCharge = Math.max(0, this.boostCharge - drainRate * dt);
     }
@@ -1561,17 +1640,26 @@ export class RacingGame {
       car.brakeGlowLight.intensity = brakingNow ? 9.5 : 2.2;
     }
     if (car.boostGlowLight) {
-      car.boostGlowLight.intensity = this.boostActive ? 18 : this.slipstreamActive ? 6 : 0;
-      car.boostGlowLight.color.setHex(this.carModelIndex === 5 ? 0x5ce1e6 : 0xff7733);
+      car.boostGlowLight.intensity = this.turboTimer > 0 ? 24 : this.boostActive ? 18 : this.slipstreamActive ? 6 : 0;
+      car.boostGlowLight.color.setHex(this.turboTimer > 0 ? 0x00e5ff : this.carModelIndex === 5 ? 0x5ce1e6 : 0xff7733);
     }
 
-    const boostSpeedMult = this.boostActive ? (isCabrioCar ? 1.2 : 1.16) : inSlipstream ? 1.14 : 1;
+    const boostSpeedMult =
+      this.turboTimer > 0
+        ? 1.38
+        : this.boostActive
+          ? isCabrioCar
+            ? 1.2
+            : 1.16
+          : inSlipstream
+            ? 1.14
+            : 1;
     const maxSpeed = baseMaxSpeed * boostSpeedMult;
     const prevDriftAbs = Math.abs(car.driftAngle);
     const isHandbrakeDrift = handbrake && steering !== 0 && car.speed > 9 && !airborne;
 
     if (accelerate && !airborne) {
-      const accelBonus = this.boostActive ? 14 : inSlipstream ? 6 : 0;
+      const accelBonus = this.turboTimer > 0 ? 22 : this.boostActive ? 14 : inSlipstream ? 6 : 0;
       car.speed += (22 + this.carModelIndex * 2 + accelBonus) * throttleAmount * dt;
     }
     if (brake && !airborne) {
@@ -2077,8 +2165,9 @@ export class RacingGame {
           this.audio.playBoostSound();
         }
       } else if (hazard.type === 'ice') {
-        inIce = true;
+        if (this.ghostPowerTimer <= 0) inIce = true;
       } else if (hazard.type === 'puddle') {
+        if (this.ghostPowerTimer > 0) continue;
         inPuddle = true;
         if (Math.abs(car.speed) > 6 && Math.random() < 0.55) {
           this.spawnWaterSplash(car.group.position.clone(), car.heading);
@@ -2088,6 +2177,7 @@ export class RacingGame {
           car.speed = Math.min(car.speed, (this.playerMaxSpeed / 3.6) * 0.62);
         }
       } else {
+        if (this.ghostPowerTimer > 0) continue;
         inOil = hazard;
         if (this.oilContact !== hazard && car.hazardCooldown <= 0 && Math.abs(car.speed) > 2) {
           car.speed *= isAgilityCar ? 0.72 : 0.55;
@@ -2186,23 +2276,24 @@ export class RacingGame {
       const dz = playerPosition.z - otherPosition.z;
       const distance = Math.hypot(dx, dz);
 
-      // Sportiva ability: Near Miss bonus when passing traffic closely at high speed.
+      // Near Miss bonus when passing traffic closely at high speed (enhanced range for Sportiva).
+      const nearMissRange = isSportCar ? 6.0 : 4.6;
       if (
-        isSportCar &&
-        distance >= 3.6 &&
-        distance < 6.0 &&
-        this.player.speed > 28 &&
+        distance >= 3.55 &&
+        distance < nearMissRange &&
+        this.player.speed > 25 &&
         this.player.airHeight < 1.2 &&
         car.nearMissCooldown <= 0
       ) {
-        car.nearMissCooldown = 3.0;
-        this.timeRemaining += 1;
-        this.boostCharge = clamp(this.boostCharge + 35, 0, 100);
-        this.notice = 'SFIORAMENTO · +1 SEC & TURBO!';
-        this.noticeTimer = 1.4;
-        this.audio.playBoostSound();
+        car.nearMissCooldown = 2.6;
+        if (this.gameMode === 'evolution') this.timeRemaining += 1;
+        this.boostCharge = clamp(this.boostCharge + (isSportCar ? 35 : 22), 0, 100);
+        this.notice = this.gameMode === 'evolution' ? '⚡ SFIORAMENTO · +1s & +BOOST!' : '⚡ SFIORAMENTO · +BOOST!';
+        this.noticeTimer = 1.3;
+        this.audio.playNearMissSound();
       }
 
+      if (this.ghostPowerTimer > 0) continue;
       if (distance >= 3.5 || Math.abs(this.player.airHeight - car.airHeight) > 1.8) continue;
       const nx = distance > 0.001 ? dx / distance : 1;
       const nz = distance > 0.001 ? dz / distance : 0;
@@ -2341,7 +2432,7 @@ export class RacingGame {
 
     // Dynamic FOV for speed sensation, boost, and drift.
     const baseFov = this.mode === 'cockpit' ? 72 : 60;
-    const extraBoostFov = this.boostActive ? 7 : this.slipstreamActive ? 4 : 0;
+    const extraBoostFov = this.turboTimer > 0 ? 11 : this.boostActive ? 7 : this.slipstreamActive ? 4 : 0;
     const fovBoost = speedRatio * (this.mode === 'cockpit' ? 11 : 15) + this.player.driftIntensity * 2.5 + extraBoostFov;
     const targetFov = baseFov + fovBoost;
     const nextFov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 5));
@@ -2688,6 +2779,10 @@ export class RacingGame {
       abilityActive: this.abilityActive,
       boostCharge: Math.round(this.boostCharge),
       maxSpeed: this.playerMaxSpeed,
+      activePowerUp: this.turboTimer > 0 ? 'turbo' : this.ghostPowerTimer > 0 ? 'ghost' : null,
+      powerUpRemaining: Math.max(this.turboTimer, this.ghostPowerTimer),
+      missileAmmo: this.missileAmmo,
+      slipstream: this.slipstreamActive,
       gameOver: this.gameOver,
       finished: this.finished,
       notice: this.notice,
@@ -2751,6 +2846,7 @@ export class RacingGame {
       this.aiCars.forEach((car, index) => this.updateAi(car, index, dt));
       this.handleCollisions(dt);
       this.handleRoadHazards(dt);
+      this.updatePowerUpsAndCombat(dt);
     } else {
       this.player.speed = 0;
       this.aiCars.forEach((car) => { car.speed = 0; });
@@ -2799,6 +2895,253 @@ export class RacingGame {
     this.updateCockpitDashboard(dt);
     this.emitHud();
     this.composer.render();
+  }
+
+  private setPlayerGhostVisual(active: boolean) {
+    if (!this.player || this.ghostVisualApplied === active) return;
+    this.ghostVisualApplied = active;
+    this.player.exterior.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        if (!mat || !(mat instanceof THREE.MeshStandardMaterial)) continue;
+        if (active) {
+          if (mat.userData.origOpacity === undefined) {
+            mat.userData.origOpacity = mat.opacity;
+            mat.userData.origTransparent = mat.transparent;
+          }
+          mat.transparent = true;
+          mat.opacity = Math.min(mat.opacity, 0.44);
+        } else if (mat.userData.origOpacity !== undefined) {
+          mat.opacity = mat.userData.origOpacity as number;
+          mat.transparent = mat.userData.origTransparent as boolean;
+        }
+      }
+    });
+  }
+
+  private clearCombatEntities() {
+    for (const m of this.activeMissiles) {
+      this.scene.remove(m.mesh);
+    }
+    this.activeMissiles = [];
+    for (const p of this.explosionParticles) {
+      this.scene.remove(p.mesh);
+      p.mesh.geometry.dispose();
+      (p.mesh.material as THREE.Material).dispose();
+    }
+    this.explosionParticles = [];
+  }
+
+  fireMissile() {
+    if (!this.started || this.paused || this.gameOver || this.finished) return;
+    if (this.missileAmmo <= 0) return;
+    this.missileAmmo -= 1;
+
+    // Pick closest AI car ahead within 155m as homing target
+    const pPos = this.player.group.position;
+    let bestTarget: RaceCar | null = null;
+    let bestScore = Infinity;
+    for (const ai of this.aiCars) {
+      const dz = pPos.z - ai.group.position.z;
+      const dx = Math.abs(pPos.x - ai.group.position.x);
+      if (dz > 2 && dz < 155 && dx < 22) {
+        const score = dz + dx * 2;
+        if (score < bestScore) {
+          bestScore = score;
+          bestTarget = ai;
+        }
+      }
+    }
+
+    const missileGroup = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.22, 1.8, 8),
+      new THREE.MeshStandardMaterial({ color: 0xff3b24, emissive: 0xff2200, emissiveIntensity: 1.8 }),
+    );
+    body.rotation.x = Math.PI / 2;
+    const tip = new THREE.Mesh(
+      new THREE.ConeGeometry(0.24, 0.65, 8),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffd166, emissiveIntensity: 1.4 }),
+    );
+    tip.rotation.x = -Math.PI / 2;
+    tip.position.z = -1.2;
+    const flame = new THREE.Mesh(
+      new THREE.ConeGeometry(0.22, 0.9, 6),
+      new THREE.MeshBasicMaterial({ color: 0xffb830 }),
+    );
+    flame.rotation.x = Math.PI / 2;
+    flame.position.z = 1.3;
+    missileGroup.add(body, tip, flame);
+
+    const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(yAxis, this.player.heading);
+    missileGroup.position.copy(pPos).addScaledVector(forward, 2.8);
+    missileGroup.position.y += 0.95;
+    missileGroup.rotation.y = this.player.heading;
+    this.scene.add(missileGroup);
+
+    this.activeMissiles.push({
+      mesh: missileGroup,
+      heading: this.player.heading,
+      speed: Math.max(92, this.player.speed + 68),
+      life: 2.6,
+      target: bestTarget,
+    });
+    this.audio.playMissileLaunchSound();
+    this.notice = bestTarget ? '🚀 MISSILE AGGANCIATO!' : '🚀 MISSILE LANCIATO!';
+    this.noticeTimer = 1.0;
+  }
+
+  private spawnExplosion(origin: THREE.Vector3) {
+    this.audio.playExplosionSound();
+    this.cameraShake = Math.min(1, this.cameraShake + 0.55);
+    const colors = [0xff4d26, 0xff9e2c, 0xffe066, 0x555555];
+    for (let i = 0; i < 16; i += 1) {
+      const col = colors[i % colors.length];
+      const size = i % 4 === 3 ? 0.55 : 0.35 + Math.random() * 0.45;
+      const mesh = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(size, 0),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.95 }),
+      );
+      mesh.position.copy(origin);
+      mesh.position.y += 0.8 + Math.random() * 0.6;
+      this.scene.add(mesh);
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 6 + Math.random() * 14;
+      this.explosionParticles.push({
+        mesh,
+        vel: new THREE.Vector3(Math.cos(angle) * speed, 8 + Math.random() * 16, Math.sin(angle) * speed),
+        life: 0,
+        maxLife: 0.65 + Math.random() * 0.45,
+      });
+    }
+  }
+
+  private updatePowerUpsAndCombat(dt: number) {
+    if (this.turboTimer > 0) {
+      this.turboTimer = Math.max(0, this.turboTimer - dt);
+    }
+    if (this.ghostPowerTimer > 0) {
+      this.ghostPowerTimer = Math.max(0, this.ghostPowerTimer - dt);
+      if (this.ghostPowerTimer <= 0) {
+        this.setPlayerGhostVisual(false);
+        this.notice = '👻 SCUDO FANTASMA TERMINATO';
+        this.noticeTimer = 1.0;
+      }
+    }
+
+    const activeEnvs = new Set<THREE.Group>();
+    [this.environment, this.outgoingEnvironment, this.incomingEnvironment].forEach((env) => {
+      if (env) activeEnvs.add(env);
+    });
+
+    const playerPos = this.player.group.position;
+    for (const pu of this.roadPowerUps) {
+      if (!activeEnvs.has(pu.environment)) continue;
+      if (pu.collected) {
+        pu.respawnTimer -= dt;
+        if (pu.respawnTimer <= 0) {
+          pu.collected = false;
+          pu.group.visible = true;
+        }
+        continue;
+      }
+
+      pu.core.rotation.y += dt * 2.4;
+      pu.core.position.y = 1.25 + Math.sin(this.worldTime * 3.8) * 0.22;
+      pu.ring.rotation.x = this.worldTime * 2.2;
+      pu.ring.rotation.y = this.worldTime * 1.6;
+
+      pu.environment.updateWorldMatrix(true, false);
+      const localPlayer = pu.environment.worldToLocal(playerPos.clone());
+      const dx = localPlayer.x - pu.group.position.x;
+      const dz = localPlayer.z - pu.group.position.z;
+      if (dx * dx + dz * dz < 11.5 && this.player.airHeight < 3.0) {
+        pu.collected = true;
+        pu.respawnTimer = 12;
+        pu.group.visible = false;
+        this.audio.playPowerUpSound(pu.type);
+
+        if (pu.type === 'turbo') {
+          this.turboTimer = 3.8;
+          this.boostCharge = 100;
+          this.notice = '⚡ TURBO OVERDRIVE · 3.8s!';
+          this.noticeTimer = 1.6;
+        } else if (pu.type === 'ghost') {
+          this.ghostPowerTimer = 6.0;
+          this.setPlayerGhostVisual(true);
+          this.notice = '👻 SCUDO FANTASMA · 6.0s!';
+          this.noticeTimer = 1.6;
+        } else {
+          this.missileAmmo = Math.min(4, this.missileAmmo + 2);
+          this.notice = '🚀 +2 MISSILI · PREMI F!';
+          this.noticeTimer = 1.6;
+        }
+      }
+    }
+
+    // Update homing missiles
+    for (let i = this.activeMissiles.length - 1; i >= 0; i -= 1) {
+      const m = this.activeMissiles[i];
+      m.life -= dt;
+      if (m.target && m.target.airHeight < 4) {
+        const toTargetX = m.target.group.position.x - m.mesh.position.x;
+        const toTargetZ = m.target.group.position.z - m.mesh.position.z;
+        const desiredHeading = Math.atan2(-toTargetX, -toTargetZ);
+        let diff = desiredHeading - m.heading;
+        diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+        m.heading += diff * Math.min(1, dt * 6.5);
+        m.mesh.rotation.y = m.heading;
+      }
+      const fwd = new THREE.Vector3(0, 0, -1).applyAxisAngle(yAxis, m.heading);
+      m.mesh.position.addScaledVector(fwd, m.speed * dt);
+      m.mesh.position.y = carGroundHeight(m.mesh.position.x, m.mesh.position.z) + 0.95;
+
+      let hitCar: RaceCar | null = null;
+      for (const ai of this.aiCars) {
+        if (ai.airHeight > 3.5) continue;
+        const dist = m.mesh.position.distanceTo(ai.group.position);
+        if (dist < 3.6) {
+          hitCar = ai;
+          break;
+        }
+      }
+
+      if (hitCar) {
+        this.spawnExplosion(hitCar.group.position);
+        hitCar.airHeight = 0.7;
+        hitCar.verticalSpeed = 24;
+        hitCar.spinTimer = 1.65;
+        hitCar.spinDirection = Math.random() > 0.5 ? 1 : -1;
+        hitCar.speed *= 0.4;
+        if (this.gameMode === 'evolution') this.timeRemaining += 2;
+        this.notice = this.gameMode === 'evolution' ? '💥 AUTO DISTRUTTA! +2s' : '💥 AUTO DISTRUTTA!';
+        this.noticeTimer = 1.5;
+        this.scene.remove(m.mesh);
+        this.activeMissiles.splice(i, 1);
+      } else if (m.life <= 0) {
+        this.scene.remove(m.mesh);
+        this.activeMissiles.splice(i, 1);
+      }
+    }
+
+    // Update explosion particles
+    for (let i = this.explosionParticles.length - 1; i >= 0; i -= 1) {
+      const p = this.explosionParticles[i];
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        this.scene.remove(p.mesh);
+        p.mesh.geometry.dispose();
+        (p.mesh.material as THREE.Material).dispose();
+        this.explosionParticles.splice(i, 1);
+        continue;
+      }
+      p.vel.y -= 26 * dt;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      const t = p.life / p.maxLife;
+      p.mesh.scale.setScalar(1 + t * 1.6);
+      (p.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - t);
+    }
   }
 
   dispose() {

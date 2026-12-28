@@ -938,6 +938,109 @@ export class AudioEngine {
     oscillator.stop(now + 0.22);
   }
 
+  playPowerUpSound(kind: 'turbo' | 'ghost' | 'missile') {
+    const context = this.audioContext;
+    const master = this.masterGain;
+    if (!context || !master || !this.soundOn) return;
+    const now = context.currentTime;
+    const notes =
+      kind === 'turbo'
+        ? [523.25, 659.25, 987.77]
+        : kind === 'ghost'
+          ? [440, 587.33, 880]
+          : [392, 523.25, 783.99];
+    notes.forEach((freq, i) => {
+      const t = now + i * 0.055;
+      const osc = context.createOscillator();
+      const gain = context.createGain();
+      osc.type = kind === 'ghost' ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.08, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+      osc.connect(gain);
+      gain.connect(master);
+      this.autoDisconnect(osc, gain);
+      osc.start(t);
+      osc.stop(t + 0.18);
+    });
+  }
+
+  playMissileLaunchSound() {
+    const context = this.audioContext;
+    const master = this.masterGain;
+    if (!context || !master || !this.soundOn) return;
+    const now = context.currentTime;
+    const osc = context.createOscillator();
+    const gain = context.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(620, now);
+    osc.frequency.exponentialRampToValueAtTime(190, now + 0.26);
+    gain.gain.setValueAtTime(0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+    osc.connect(gain);
+    gain.connect(master);
+    this.autoDisconnect(osc, gain);
+    osc.start(now);
+    osc.stop(now + 0.3);
+  }
+
+  playExplosionSound() {
+    const context = this.audioContext;
+    const master = this.masterGain;
+    if (!context || !master || !this.soundOn) return;
+    const now = context.currentTime;
+    const sub = context.createOscillator();
+    const subGain = context.createGain();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(125, now);
+    sub.frequency.exponentialRampToValueAtTime(28, now + 0.42);
+    subGain.gain.setValueAtTime(0.22, now);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+    sub.connect(subGain);
+    subGain.connect(master);
+    this.autoDisconnect(sub, subGain);
+    sub.start(now);
+    sub.stop(now + 0.48);
+
+    if (this.brownNoiseBuffer) {
+      const noise = context.createBufferSource();
+      noise.buffer = this.brownNoiseBuffer;
+      const filter = context.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1400, now);
+      filter.frequency.exponentialRampToValueAtTime(160, now + 0.45);
+      const nGain = context.createGain();
+      nGain.gain.setValueAtTime(0.2, now);
+      nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.48);
+      noise.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(master);
+      this.autoDisconnect(noise, nGain);
+      noise.start(now);
+      noise.stop(now + 0.5);
+    }
+  }
+
+  playNearMissSound() {
+    const context = this.audioContext;
+    const master = this.masterGain;
+    if (!context || !master || !this.soundOn) return;
+    const now = context.currentTime;
+    const osc = context.createOscillator();
+    const gain = context.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(480, now);
+    osc.frequency.exponentialRampToValueAtTime(920, now + 0.12);
+    gain.gain.setValueAtTime(0.055, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    osc.connect(gain);
+    gain.connect(master);
+    this.autoDisconnect(osc, gain);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
   dispose() {
     this.audioSources.forEach((source) => {
       try {

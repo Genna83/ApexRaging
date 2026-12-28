@@ -2,7 +2,8 @@ import * as THREE from 'three';
 
 export type CameraMode = 'chase' | 'orbit' | 'cockpit';
 export type GameMode = 'evolution' | 'free' | 'time_attack';
-export type VirtualControl = 'accelerate' | 'brake' | 'left' | 'right' | 'handbrake' | 'boost';
+export type VirtualControl = 'accelerate' | 'brake' | 'left' | 'right' | 'handbrake' | 'boost' | 'fire';
+export type PowerUpType = 'turbo' | 'ghost' | 'missile';
 export type MusicTrackId = 'synthwave' | 'lofi_chill' | 'cyber_f1' | 'cosmic' | 'off';
 
 export const MUSIC_TRACKS: { id: MusicTrackId; name: string; desc: string }[] = [
@@ -62,6 +63,10 @@ export interface HudState {
   abilityActive: boolean;
   boostCharge: number;
   maxSpeed: number;
+  activePowerUp: PowerUpType | null;
+  powerUpRemaining: number;
+  missileAmmo: number;
+  slipstream: boolean;
   gameOver: boolean;
   finished: boolean;
   notice: string;
@@ -289,6 +294,16 @@ export interface RoadHazard {
   environment: THREE.Group;
   group: THREE.Group;
   radius: number;
+}
+
+export interface RoadPowerUp {
+  type: PowerUpType;
+  environment: THREE.Group;
+  group: THREE.Group;
+  core: THREE.Mesh;
+  ring: THREE.Mesh;
+  collected: boolean;
+  respawnTimer: number;
 }
 
 export const yAxis = new THREE.Vector3(0, 1, 0);
