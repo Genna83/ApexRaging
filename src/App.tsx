@@ -12,13 +12,14 @@ import {
   VirtualControl,
 } from './game';
 import {
+  fetchMyTop5,
   fetchProfilePreferences,
-  fetchTop20Leaderboard,
+  fetchWorldTop20,
   formatRecordMs,
   getGoogleAvatarUrl,
   getGoogleDisplayName,
   type LeaderboardEntry,
-  saveBestRaceRecord,
+  saveRunRecord,
   signInWithGoogle,
   signOutUser,
   supabase,
@@ -133,11 +134,14 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState<boolean>(false);
   const [authMsg, setAuthMsg] = useState<string>('');
   const [showLeaderboard, setShowLeaderboard] = useState<boolean>(false);
+  const [leaderboardScope, setLeaderboardScope] = useState<'world' | 'mine'>('world');
   const [leaderboardMode, setLeaderboardMode] = useState<GameMode>('evolution');
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState<boolean>(false);
   const prefsHydratedRef = useRef<boolean>(false);
   const lastSavedRecordRef = useRef<string>('');
+  const runKeyRef = useRef<string>('');
+  const prevStartedRef = useRef<boolean>(false);
 
   useEffect(() => {
     const onBeforeInstall = (e: Event) => {
@@ -162,9 +166,20 @@ export default function App() {
     }
   };
 
-  const loadLeaderboard = async (mode: GameMode) => {
+  const loadLeaderboard = async (mode: GameMode, scope: 'world' | 'mine' = leaderboardScope) => {
     setLeaderboardLoading(true);
-    const rows = await fetchTop20Leaderboard(mode);
+    if (scope === 'mine') {
+      if (!user) {
+        setLeaderboard([]);
+        setLeaderboardLoading(false);
+        return;
+      }
+      const rows = await fetchMyTop5(user, mode);
+      setLeaderboard(rows);
+      setLeaderboardLoading(false);
+      return;
+    }
+    const rows = await fetchWorldTop20(mode);
     setLeaderboard(rows);
     setLeaderboardLoading(false);
   };
@@ -235,35 +250,74 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [user, selectedMode, selectedCar, selectedLevel, selectedMusic, hud.sound]);
 
-  // Save best lap / race record to Supabase for signed-in users
+  // Track each distinct race run with a unique runKey
   useEffect(() => {
-    if (!user || !hud.started) return;
-    const candidates = [
+    if (hud.started && !prevStartedRef.current) {
+      runKeyRef.current =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+      lastSavedRecordRef.current = '';
+    }
+    prevStartedRef.current = hud.started;
+  }, [hud.started]);
+
+  // Save race progress & lap records to Supabase for signed-in users
+  // In Evolution mode, also saves partial progress when time expires so non-finishers are ranked!
+  useEffect(() => {
+    if (!user || !hud.started || !runKeyRef.current) return;
+    const lapCandidates = [
       parseTimeMs(hud.bestTime),
       ...hud.lapTimes.map((t) => parseTimeMs(t)),
-      hud.finished ? parseTimeMs(hud.time) : null,
     ].filter((v): v is number => v !== null && v > 0);
 
-    if (candidates.length === 0) return;
-    const bestMs = Math.min(...candidates);
-    const sig = `${hud.gameMode}:${bestMs}:${hud.lap}:${hud.level}`;
+    const totalMs = parseTimeMs(hud.time) ?? 0;
+    const isEnd = hud.finished || hud.gameOver;
+
+    if (hud.gameMode === 'evolution') {
+      if (lapCandidates.length === 0 && !isEnd) return;
+    } else if (lapCandidates.length === 0) {
+      return;
+    }
+
+    const bestMs = lapCandidates.length > 0 ? Math.min(...lapCandidates) : Math.max(1000, totalMs);
+    const sig = `${runKeyRef.current}:${hud.gameMode}:${bestMs}:${hud.lap}:${hud.level}:${hud.finished}:${hud.gameOver}`;
     if (lastSavedRecordRef.current === sig) return;
     lastSavedRecordRef.current = sig;
 
-    saveBestRaceRecord({
+    saveRunRecord({
       user,
+      runKey: runKeyRef.current,
       gameMode: hud.gameMode,
       bestTimeMs: bestMs,
-      totalTimeMs: parseTimeMs(hud.time) ?? bestMs,
+      totalTimeMs: Math.max(bestMs, totalMs),
       lapsCompleted: hud.lap,
       maxLevel: hud.level,
+      completed: hud.finished,
+      biomeName: hud.levelName || 'BOSCO',
       carName: hud.carName,
     }).then((res) => {
-      if (res.improved && showLeaderboard && leaderboardMode === hud.gameMode) {
-        loadLeaderboard(hud.gameMode);
+      if (res.saved && showLeaderboard && leaderboardMode === hud.gameMode) {
+        loadLeaderboard(hud.gameMode, leaderboardScope);
       }
     });
-  }, [user, hud.started, hud.bestTime, hud.lapTimes, hud.finished, hud.gameOver, hud.lap, hud.level, hud.gameMode, hud.carName, hud.time, showLeaderboard, leaderboardMode]);
+  }, [
+    user,
+    hud.started,
+    hud.bestTime,
+    hud.lapTimes,
+    hud.finished,
+    hud.gameOver,
+    hud.lap,
+    hud.level,
+    hud.levelName,
+    hud.gameMode,
+    hud.carName,
+    hud.time,
+    showLeaderboard,
+    leaderboardMode,
+    leaderboardScope,
+  ]);
 
   const handleGoogleSignIn = async () => {
     setAuthBusy(true);
@@ -293,11 +347,12 @@ export default function App() {
     window.setTimeout(() => setAuthMsg(''), 2200);
   };
 
-  const openLeaderboard = (mode?: GameMode) => {
+  const openLeaderboard = (mode?: GameMode, scope: 'world' | 'mine' = leaderboardScope) => {
     const targetMode = mode ?? selectedMode;
     setLeaderboardMode(targetMode);
+    setLeaderboardScope(scope);
     setShowLeaderboard(true);
-    loadLeaderboard(targetMode);
+    loadLeaderboard(targetMode, scope);
   };
 
   const menuStateRef = useRef({
@@ -506,6 +561,11 @@ export default function App() {
   };
 
   const restart = () => {
+    runKeyRef.current =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    lastSavedRecordRef.current = '';
     gameRef.current?.restart();
   };
 
@@ -1112,8 +1172,10 @@ export default function App() {
           <section className="leaderboard-card panel">
             <div className="leaderboard-head">
               <div>
-                <span className="panel-label">CLASSIFICA GLOBALE</span>
-                <h2>TOP 20 MIGLIORI TEMPI</h2>
+                <span className="panel-label">
+                  {leaderboardScope === 'mine' ? 'RECORD PERSONALI' : 'CLASSIFICA MONDIALE'}
+                </span>
+                <h2>{leaderboardScope === 'mine' ? 'I MIEI TOP 5 TEMPI' : 'TOP 20 MONDO'}</h2>
               </div>
               <button
                 type="button"
@@ -1125,6 +1187,29 @@ export default function App() {
             </div>
 
             <div className="leaderboard-tabs">
+              <button
+                type="button"
+                className={`music-pill ${leaderboardScope === 'world' ? 'selected' : ''}`}
+                onClick={() => {
+                  setLeaderboardScope('world');
+                  loadLeaderboard(leaderboardMode, 'world');
+                }}
+              >
+                🌍 MONDO · TOP 20
+              </button>
+              <button
+                type="button"
+                className={`music-pill ${leaderboardScope === 'mine' ? 'selected' : ''}`}
+                onClick={() => {
+                  setLeaderboardScope('mine');
+                  loadLeaderboard(leaderboardMode, 'mine');
+                }}
+              >
+                👤 I MIEI TOP 5
+              </button>
+            </div>
+
+            <div className="leaderboard-tabs">
               {gameModes.map((gm) => (
                 <button
                   key={gm.id}
@@ -1132,7 +1217,7 @@ export default function App() {
                   className={`music-pill ${leaderboardMode === gm.id ? 'selected' : ''}`}
                   onClick={() => {
                     setLeaderboardMode(gm.id);
-                    loadLeaderboard(gm.id);
+                    loadLeaderboard(gm.id, leaderboardScope);
                   }}
                 >
                   {gm.title}
@@ -1143,30 +1228,42 @@ export default function App() {
             <div className="leaderboard-list">
               {leaderboardLoading ? (
                 <p className="leaderboard-empty">Caricamento classifica...</p>
+              ) : leaderboardScope === 'mine' && !user ? (
+                <p className="leaderboard-empty">
+                  Accedi con Google dal menu principale per vedere e salvare i tuoi migliori 5 tempi.
+                </p>
               ) : leaderboard.length === 0 ? (
                 <p className="leaderboard-empty">
-                  Nessun tempo registrato in questa modalità. Accedi con Google e completa un giro per entrare in Top 20!
+                  {leaderboardScope === 'mine'
+                    ? 'Non hai ancora registrato tempi in questa modalità. Avvia una gara!'
+                    : 'Nessun tempo registrato in questa modalità. Accedi con Google e gareggia!'}
                 </p>
               ) : (
                 leaderboard.map((entry, index) => {
                   const isMe = user?.id === entry.user_id;
                   const rank = index + 1;
                   const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
+                  const statusLabel =
+                    entry.game_mode === 'evolution'
+                      ? entry.completed
+                        ? '🏆 COMPLETATA'
+                        : `${entry.biome_name} · Giro ${entry.laps_completed}/6`
+                      : `LV ${entry.max_level} · ${entry.laps_completed} giri`;
                   return (
                     <div key={entry.id} className={`leaderboard-row ${isMe ? 'me' : ''} ${rank <= 3 ? `top-${rank}` : ''}`}>
                       <span className="lb-rank">{medal}</span>
                       <div className="lb-driver">
-                        {entry.profiles?.avatar_url && (
+                        {entry.avatar_url && (
                           <img
-                            src={entry.profiles.avatar_url}
-                            alt={entry.profiles.display_name}
+                            src={entry.avatar_url}
+                            alt={entry.display_name}
                             className="lb-avatar"
                             referrerPolicy="no-referrer"
                           />
                         )}
                         <div>
-                          <strong>{entry.profiles?.display_name ?? 'Pilota'}</strong>
-                          <small>{entry.car_name} · LV {entry.max_level} · {entry.laps_completed} giri</small>
+                          <strong>{entry.display_name || 'Pilota'}</strong>
+                          <small>{statusLabel} · {entry.car_name}</small>
                         </div>
                       </div>
                       <strong className="lb-time">{formatRecordMs(entry.best_time_ms)}</strong>

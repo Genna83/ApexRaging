@@ -30,12 +30,12 @@ export interface LeaderboardEntry {
   total_time_ms: number;
   laps_completed: number;
   max_level: number;
+  completed: boolean;
+  biome_name: string;
   car_name: string;
   updated_at: string;
-  profiles: {
-    display_name: string;
-    avatar_url: string | null;
-  } | null;
+  display_name: string;
+  avatar_url: string | null;
 }
 
 export function getGoogleDisplayName(user: User): string {
@@ -96,59 +96,91 @@ export async function upsertProfilePreferences(
   return { error };
 }
 
-export async function saveBestRaceRecord(params: {
+export async function saveRunRecord(params: {
   user: User;
+  runKey: string;
   gameMode: GameMode;
   bestTimeMs: number;
   totalTimeMs: number;
   lapsCompleted: number;
   maxLevel: number;
+  completed: boolean;
+  biomeName: string;
   carName: string;
 }) {
-  const { user, gameMode, bestTimeMs, totalTimeMs, lapsCompleted, maxLevel, carName } = params;
-  if (!Number.isFinite(bestTimeMs) || bestTimeMs <= 0) return { saved: false, improved: false };
+  const { user, runKey, gameMode, bestTimeMs, totalTimeMs, lapsCompleted, maxLevel, completed, biomeName, carName } =
+    params;
+  if (!Number.isFinite(bestTimeMs) || bestTimeMs <= 0 || !runKey) return { saved: false };
 
-  // Ensure profile exists before inserting foreign-key record
   await upsertProfilePreferences(user, {});
-
-  const { data: existing } = await supabase
-    .from('race_records')
-    .select('id, best_time_ms')
-    .eq('user_id', user.id)
-    .eq('game_mode', gameMode)
-    .maybeSingle();
-
-  if (existing && existing.best_time_ms <= bestTimeMs) {
-    return { saved: true, improved: false };
-  }
 
   const { error } = await supabase.from('race_records').upsert(
     {
       user_id: user.id,
+      run_key: runKey,
       game_mode: gameMode,
       best_time_ms: Math.round(bestTimeMs),
       total_time_ms: Math.max(0, Math.round(totalTimeMs)),
       laps_completed: Math.max(1, Math.round(lapsCompleted)),
       max_level: Math.max(1, Math.round(maxLevel)),
+      completed,
+      biome_name: biomeName || 'BOSCO',
       car_name: carName,
       updated_at: new Date().toISOString(),
     },
-    { onConflict: 'user_id,game_mode' },
+    { onConflict: 'user_id,run_key' },
   );
 
-  return { saved: !error, improved: !error, error };
+  return { saved: !error, error };
 }
 
-export async function fetchTop20Leaderboard(gameMode: GameMode): Promise<LeaderboardEntry[]> {
-  const { data, error } = await supabase
-    .from('race_records')
-    .select('id, user_id, game_mode, best_time_ms, total_time_ms, laps_completed, max_level, car_name, updated_at, profiles(display_name, avatar_url)')
-    .eq('game_mode', gameMode)
-    .order('best_time_ms', { ascending: true })
-    .limit(20);
+export async function fetchWorldTop20(gameMode: GameMode): Promise<LeaderboardEntry[]> {
+  let query = supabase
+    .from('leaderboard_world')
+    .select('id, user_id, game_mode, best_time_ms, total_time_ms, laps_completed, max_level, completed, biome_name, car_name, updated_at, display_name, avatar_url')
+    .eq('game_mode', gameMode);
 
+  if (gameMode === 'evolution') {
+    query = query
+      .order('completed', { ascending: false })
+      .order('max_level', { ascending: false })
+      .order('laps_completed', { ascending: false })
+      .order('best_time_ms', { ascending: true });
+  } else {
+    query = query.order('best_time_ms', { ascending: true });
+  }
+
+  const { data, error } = await query.limit(20);
   if (error || !data) return [];
-  return data as unknown as LeaderboardEntry[];
+  return data as LeaderboardEntry[];
+}
+
+export async function fetchMyTop5(user: User, gameMode: GameMode): Promise<LeaderboardEntry[]> {
+  let query = supabase
+    .from('race_records')
+    .select('id, user_id, game_mode, best_time_ms, total_time_ms, laps_completed, max_level, completed, biome_name, car_name, updated_at')
+    .eq('user_id', user.id)
+    .eq('game_mode', gameMode);
+
+  if (gameMode === 'evolution') {
+    query = query
+      .order('completed', { ascending: false })
+      .order('max_level', { ascending: false })
+      .order('laps_completed', { ascending: false })
+      .order('best_time_ms', { ascending: true });
+  } else {
+    query = query.order('best_time_ms', { ascending: true });
+  }
+
+  const { data, error } = await query.limit(5);
+  if (error || !data) return [];
+  const fallbackName = getGoogleDisplayName(user);
+  const avatar = getGoogleAvatarUrl(user);
+  return data.map((row) => ({
+    ...(row as Omit<LeaderboardEntry, 'display_name' | 'avatar_url'>),
+    display_name: fallbackName,
+    avatar_url: avatar,
+  }));
 }
 
 export function formatRecordMs(ms: number): string {
