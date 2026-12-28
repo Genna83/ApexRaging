@@ -582,31 +582,46 @@ export function buildTransitionZone(fromTheme: LevelTheme, toTheme: LevelTheme) 
     ),
   );
 
+  const fromWet = fromTheme.detail === 'city' || fromTheme.detail === 'amazon';
+  const fromIce = fromTheme.detail === 'ice';
+  const fromRoadTex = cloneTextureWithRepeat(getRoadTexture(fromTheme.road), 2, zoneLength / 15.5);
+  const fromRoughTex = cloneTextureWithRepeat(getRoadRoughnessTexture(fromTheme.detail), 2, zoneLength / 15.5);
   const fromRoadOpaque = new THREE.MeshStandardMaterial({
-    map: cloneTextureWithRepeat(getRoadTexture(fromTheme.road), 2, zoneLength / 15.5),
-    bumpMap: cloneTextureWithRepeat(getRoadTexture(fromTheme.road), 2, zoneLength / 15.5),
-    bumpScale: 0.1,
-    roughness: fromTheme.detail === 'ice' ? 0.56 : 0.88,
-    metalness: 0.06,
+    color: 0xffffff,
+    map: fromRoadTex,
+    bumpMap: fromRoadTex,
+    bumpScale: fromIce ? 0.08 : 0.12,
+    roughnessMap: fromRoughTex,
+    roughness: fromIce ? 0.56 : fromWet ? 0.62 : 0.9,
+    metalness: fromIce ? 0.08 : fromWet ? 0.16 : 0.04,
     side: THREE.DoubleSide,
   });
+
+  const toWet = toTheme.detail === 'city' || toTheme.detail === 'amazon';
+  const toIce = toTheme.detail === 'ice';
+  const toRoadTex = cloneTextureWithRepeat(getRoadTexture(toTheme.road), 2, zoneLength / 15.5);
+  const toRoughTex = cloneTextureWithRepeat(getRoadRoughnessTexture(toTheme.detail), 2, zoneLength / 15.5);
   const toRoadBlend = new THREE.MeshStandardMaterial({
-    map: cloneTextureWithRepeat(getRoadTexture(toTheme.road), 2, zoneLength / 15.5),
+    color: 0xffffff,
+    map: toRoadTex,
+    bumpMap: toRoadTex,
+    bumpScale: toIce ? 0.08 : 0.12,
+    roughnessMap: toRoughTex,
     transparent: true,
     vertexColors: true,
-    roughness: toTheme.detail === 'ice' ? 0.56 : 0.88,
-    metalness: 0.06,
+    roughness: toIce ? 0.56 : toWet ? 0.62 : 0.9,
+    metalness: toIce ? 0.08 : toWet ? 0.16 : 0.04,
     side: THREE.DoubleSide,
     depthWrite: false,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
+    polygonOffsetFactor: -1,
   });
 
-  // Opaque outgoing road base + smoothstep incoming road overlay (zero road seam at z=-480!)
+  // Opaque outgoing road base + smoothstep incoming road overlay (zero road seam!)
   zone.add(
     createStraightRoadRibbon(
       ROAD_HALF_WIDTH * 2,
-      0.018,
+      0.01,
       fromRoadOpaque,
       TRANSITION_ZONE_START,
       TRANSITION_ZONE_END,
@@ -615,7 +630,7 @@ export function buildTransitionZone(fromTheme: LevelTheme, toTheme: LevelTheme) 
   zone.add(
     createStraightRoadRibbon(
       ROAD_HALF_WIDTH * 2,
-      0.026,
+      0.014,
       toRoadBlend,
       TRANSITION_ZONE_START,
       TRANSITION_ZONE_END,

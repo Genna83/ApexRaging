@@ -667,23 +667,23 @@ export function createDetailedCar(color: number, ai = false, raceNumber = 7, mod
     group.add(headLight);
     group.add(headLight.target);
 
-    // Subtle additive volumetric headlight beam cones (visible on exterior)
+    // Subtle additive volumetric headlight beam cones (elevated above road so they never clip seams)
     headlightBeamMat = new THREE.MeshBasicMaterial({
       color: 0xfff2cc,
       transparent: true,
-      opacity: 0.08,
+      opacity: 0.065,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
-    const beamGeo = new THREE.ConeGeometry(2.3, 14.5, 14, 1, true);
-    beamGeo.translate(0, -7.25, 0);
+    const beamGeo = new THREE.ConeGeometry(1.35, 12.5, 14, 1, true);
+    beamGeo.translate(0, -6.25, 0);
     beamGeo.rotateX(Math.PI / 2);
     for (const side of [-1, 1]) {
       const bx = side * (isF1 ? 0.62 : width * 0.32);
       const beam = new THREE.Mesh(beamGeo, headlightBeamMat);
-      beam.position.set(bx, bodyY + 0.14, frontZ - 0.15);
-      beam.rotation.x = -0.06;
+      beam.position.set(bx, bodyY + 0.24, frontZ - 0.15);
+      beam.rotation.x = 0.01;
       beam.rotation.y = side * -0.04;
       beam.userData.noMerge = true;
       exterior.add(beam);

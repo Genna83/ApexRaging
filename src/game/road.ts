@@ -442,11 +442,16 @@ export function createTerrainStrip(
   opaque = false,
 ) {
   const width = 760;
-  const geometry = new THREE.PlaneGeometry(width, zFrom - zTo, 20, 40);
+  const geometry = new THREE.PlaneGeometry(width, zFrom - zTo, 48, 48);
   geometry.rotateX(-Math.PI / 2);
-  geometry.translate(0, -0.55 + lift, (zFrom + zTo) / 2);
+  geometry.translate(0, 0, (zFrom + zTo) / 2);
   const tint = new THREE.Color(tintHex);
   const positions = geometry.attributes.position;
+  for (let i = 0; i < positions.count; i += 1) {
+    const x = positions.getX(i);
+    const z = positions.getZ(i);
+    positions.setY(i, terrainHeight(x, z) + lift);
+  }
   if (!opaque) {
     const colors = new Float32Array(positions.count * 4);
     for (let i = 0; i < positions.count; i += 1) {
