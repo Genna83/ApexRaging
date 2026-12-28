@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { User } from '@supabase/supabase-js';
 import {
   CameraMode,
   CAR_NAMES,
@@ -10,6 +11,26 @@ import {
   RacingGame,
   VirtualControl,
 } from './game';
+import {
+  fetchProfilePreferences,
+  fetchTop20Leaderboard,
+  formatRecordMs,
+  getGoogleAvatarUrl,
+  getGoogleDisplayName,
+  type LeaderboardEntry,
+  saveBestRaceRecord,
+  signInWithGoogle,
+  signOutUser,
+  supabase,
+  upsertProfilePreferences,
+} from './lib/supabase';
+
+const parseTimeMs = (formatted: string | null | undefined): number | null => {
+  if (!formatted) return null;
+  const match = /^(\d+):(\d+)\.(\d+)$/.exec(formatted.trim());
+  if (!match) return null;
+  return Number(match[1]) * 60000 + Number(match[2]) * 1000 + Number(match[3]);
+};
 
 const initialHud: HudState = {
   started: false,
@@ -107,6 +128,16 @@ export default function App() {
   const [showHelp, setShowHelp] = useState<boolean>(false);
   const [biomeToastVisible, setBiomeToastVisible] = useState<boolean>(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [profileName, setProfileName] = useState<string>('');
+  const [authBusy, setAuthBusy] = useState<boolean>(false);
+  const [authMsg, setAuthMsg] = useState<string>('');
+  const [showLeaderboard, setShowLeaderboard] = useState<boolean>(false);
+  const [leaderboardMode, setLeaderboardMode] = useState<GameMode>('evolution');
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState<boolean>(false);
+  const prefsHydratedRef = useRef<boolean>(false);
+  const lastSavedRecordRef = useRef<string>('');
 
   useEffect(() => {
     const onBeforeInstall = (e: Event) => {
@@ -129,6 +160,144 @@ export default function App() {
     if (choice.outcome === 'accepted') {
       setInstallPrompt(null);
     }
+  };
+
+  const loadLeaderboard = async (mode: GameMode) => {
+    setLeaderboardLoading(true);
+    const rows = await fetchTop20Leaderboard(mode);
+    setLeaderboard(rows);
+    setLeaderboardLoading(false);
+  };
+
+  // Supabase Auth session & profile preferences hydration
+  useEffect(() => {
+    let active = true;
+
+    const handleSessionUser = async (nextUser: User | null) => {
+      if (!active) return;
+      setUser(nextUser);
+      if (!nextUser) {
+        prefsHydratedRef.current = false;
+        setProfileName('');
+        return;
+      }
+
+      const fallbackName = getGoogleDisplayName(nextUser);
+      setProfileName(fallbackName);
+      const prefs = await fetchProfilePreferences(nextUser.id);
+      if (!active) return;
+
+      if (prefs) {
+        setProfileName(prefs.display_name || fallbackName);
+        setSelectedMode(prefs.preferred_mode);
+        setSelectedCar(prefs.preferred_car);
+        setSelectedLevel(prefs.preferred_level);
+        setSelectedMusic(prefs.preferred_music);
+        gameRef.current?.setMusicTrack(prefs.preferred_music);
+      } else {
+        await upsertProfilePreferences(nextUser, {
+          display_name: fallbackName,
+          preferred_mode: menuStateRef.current.selectedMode,
+          preferred_car: menuStateRef.current.selectedCar,
+          preferred_level: menuStateRef.current.selectedLevel,
+          preferred_music: menuStateRef.current.selectedMusic,
+        });
+      }
+      prefsHydratedRef.current = true;
+    };
+
+    supabase.auth.getSession().then(({ data }) => {
+      handleSessionUser(data.session?.user ?? null);
+    });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      handleSessionUser(session?.user ?? null);
+    });
+
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+    };
+  }, []);
+
+  // Persist user preferences to Supabase whenever changed while signed in
+  useEffect(() => {
+    if (!user || !prefsHydratedRef.current) return;
+    const timer = window.setTimeout(() => {
+      upsertProfilePreferences(user, {
+        preferred_mode: selectedMode,
+        preferred_car: selectedCar,
+        preferred_level: selectedLevel,
+        preferred_music: selectedMusic,
+        sound_enabled: hud.sound,
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [user, selectedMode, selectedCar, selectedLevel, selectedMusic, hud.sound]);
+
+  // Save best lap / race record to Supabase for signed-in users
+  useEffect(() => {
+    if (!user || !hud.started) return;
+    const candidates = [
+      parseTimeMs(hud.bestTime),
+      ...hud.lapTimes.map((t) => parseTimeMs(t)),
+      hud.finished ? parseTimeMs(hud.time) : null,
+    ].filter((v): v is number => v !== null && v > 0);
+
+    if (candidates.length === 0) return;
+    const bestMs = Math.min(...candidates);
+    const sig = `${hud.gameMode}:${bestMs}:${hud.lap}:${hud.level}`;
+    if (lastSavedRecordRef.current === sig) return;
+    lastSavedRecordRef.current = sig;
+
+    saveBestRaceRecord({
+      user,
+      gameMode: hud.gameMode,
+      bestTimeMs: bestMs,
+      totalTimeMs: parseTimeMs(hud.time) ?? bestMs,
+      lapsCompleted: hud.lap,
+      maxLevel: hud.level,
+      carName: hud.carName,
+    }).then((res) => {
+      if (res.improved && showLeaderboard && leaderboardMode === hud.gameMode) {
+        loadLeaderboard(hud.gameMode);
+      }
+    });
+  }, [user, hud.started, hud.bestTime, hud.lapTimes, hud.finished, hud.gameOver, hud.lap, hud.level, hud.gameMode, hud.carName, hud.time, showLeaderboard, leaderboardMode]);
+
+  const handleGoogleSignIn = async () => {
+    setAuthBusy(true);
+    setAuthMsg('');
+    const { error } = await signInWithGoogle();
+    if (error) {
+      setAuthMsg(error.message);
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setAuthBusy(true);
+    await signOutUser();
+    setAuthBusy(false);
+    setAuthMsg('');
+  };
+
+  const handleSaveNickname = async () => {
+    if (!user) return;
+    const clean = profileName.trim() || getGoogleDisplayName(user);
+    setProfileName(clean);
+    setAuthBusy(true);
+    const { error } = await upsertProfilePreferences(user, { display_name: clean });
+    setAuthBusy(false);
+    setAuthMsg(error ? 'Errore salvataggio nome' : 'Nome salvato!');
+    window.setTimeout(() => setAuthMsg(''), 2200);
+  };
+
+  const openLeaderboard = (mode?: GameMode) => {
+    const targetMode = mode ?? selectedMode;
+    setLeaderboardMode(targetMode);
+    setShowLeaderboard(true);
+    loadLeaderboard(targetMode);
   };
 
   const menuStateRef = useRef({
@@ -391,6 +560,75 @@ export default function App() {
             <p className="start-subtitle">
               Dalla Utilitaria alla Formula 1 attraverso 8 biomi terrestri e spaziali.
             </p>
+
+            <div className="auth-bar">
+              {user ? (
+                <div className="auth-user">
+                  {getGoogleAvatarUrl(user) && (
+                    <img
+                      src={getGoogleAvatarUrl(user)!}
+                      alt={profileName}
+                      className="auth-avatar"
+                      referrerPolicy="no-referrer"
+                    />
+                  )}
+                  <div className="auth-fields">
+                    <span className="auth-tag">ACCOUNT GOOGLE · SINCRONIZZATO</span>
+                    <div className="auth-name-row">
+                      <input
+                        type="text"
+                        value={profileName}
+                        maxLength={24}
+                        onChange={(e) => setProfileName(e.target.value)}
+                        aria-label="Nome pilota"
+                      />
+                      <button
+                        type="button"
+                        className="mode-button"
+                        onClick={handleSaveNickname}
+                        disabled={authBusy}
+                      >
+                        SALVA
+                      </button>
+                      <button
+                        type="button"
+                        className="mode-button menu-btn"
+                        onClick={handleSignOut}
+                        disabled={authBusy}
+                      >
+                        ESCI
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="auth-guest">
+                  <div className="auth-guest-copy">
+                    <strong>REGISTRAZIONE PILOTA</strong>
+                    <span>Accedi con Google per salvare preferenze e tempi in classifica</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="google-btn"
+                    onClick={handleGoogleSignIn}
+                    disabled={authBusy}
+                  >
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                      <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.9-5.4 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z" />
+                    </svg>
+                    <span>{authBusy ? 'CONNESSIONE...' : 'ACCEDI CON GOOGLE'}</span>
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                className="leaderboard-open-btn"
+                onClick={() => openLeaderboard(selectedMode)}
+              >
+                🏆 TOP 20 RECORD
+              </button>
+              {authMsg && <small className="auth-msg">{authMsg}</small>}
+            </div>
 
             <div className={`mode-cards ${menuRow === 'mode' ? 'pad-focus' : ''}`}>
               {gameModes.map((gm) => (
@@ -855,6 +1093,9 @@ export default function App() {
                   <button className="restart-button" onClick={restart}>
                     RIPARTI <kbd>{hud.gamepadConnected ? 'A' : 'R'}</kbd>
                   </button>
+                  <button className="restart-button secondary" onClick={() => openLeaderboard(hud.gameMode)}>
+                    🏆 TOP 20
+                  </button>
                   <button className="restart-button secondary" onClick={openMenu}>
                     MENU {hud.gamepadConnected && <kbd>B</kbd>}
                   </button>
@@ -864,6 +1105,78 @@ export default function App() {
           )}
 
         </>
+      )}
+
+      {showLeaderboard && (
+        <div className="end-overlay leaderboard-overlay" role="dialog" aria-modal="true" aria-label="Classifica Top 20">
+          <section className="leaderboard-card panel">
+            <div className="leaderboard-head">
+              <div>
+                <span className="panel-label">CLASSIFICA GLOBALE</span>
+                <h2>TOP 20 MIGLIORI TEMPI</h2>
+              </div>
+              <button
+                type="button"
+                className="mode-button menu-btn"
+                onClick={() => setShowLeaderboard(false)}
+              >
+                CHIUDI
+              </button>
+            </div>
+
+            <div className="leaderboard-tabs">
+              {gameModes.map((gm) => (
+                <button
+                  key={gm.id}
+                  type="button"
+                  className={`music-pill ${leaderboardMode === gm.id ? 'selected' : ''}`}
+                  onClick={() => {
+                    setLeaderboardMode(gm.id);
+                    loadLeaderboard(gm.id);
+                  }}
+                >
+                  {gm.title}
+                </button>
+              ))}
+            </div>
+
+            <div className="leaderboard-list">
+              {leaderboardLoading ? (
+                <p className="leaderboard-empty">Caricamento classifica...</p>
+              ) : leaderboard.length === 0 ? (
+                <p className="leaderboard-empty">
+                  Nessun tempo registrato in questa modalità. Accedi con Google e completa un giro per entrare in Top 20!
+                </p>
+              ) : (
+                leaderboard.map((entry, index) => {
+                  const isMe = user?.id === entry.user_id;
+                  const rank = index + 1;
+                  const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
+                  return (
+                    <div key={entry.id} className={`leaderboard-row ${isMe ? 'me' : ''} ${rank <= 3 ? `top-${rank}` : ''}`}>
+                      <span className="lb-rank">{medal}</span>
+                      <div className="lb-driver">
+                        {entry.profiles?.avatar_url && (
+                          <img
+                            src={entry.profiles.avatar_url}
+                            alt={entry.profiles.display_name}
+                            className="lb-avatar"
+                            referrerPolicy="no-referrer"
+                          />
+                        )}
+                        <div>
+                          <strong>{entry.profiles?.display_name ?? 'Pilota'}</strong>
+                          <small>{entry.car_name} · LV {entry.max_level} · {entry.laps_completed} giri</small>
+                        </div>
+                      </div>
+                      <strong className="lb-time">{formatRecordMs(entry.best_time_ms)}</strong>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </section>
+        </div>
       )}
     </main>
   );
