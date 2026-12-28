@@ -90,6 +90,11 @@ const gameModes: { id: GameMode; title: string; desc: string }[] = [
 
 type MenuRow = 'mode' | 'car' | 'level' | 'music' | 'start';
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 export default function App() {
   const mountRef = useRef<HTMLDivElement>(null);
   const gameRef = useRef<RacingGame | null>(null);
@@ -101,6 +106,30 @@ export default function App() {
   const [menuRow, setMenuRow] = useState<MenuRow>('mode');
   const [showHelp, setShowHelp] = useState<boolean>(false);
   const [biomeToastVisible, setBiomeToastVisible] = useState<boolean>(false);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => setInstallPrompt(null);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  const handleInstallApp = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      setInstallPrompt(null);
+    }
+  };
 
   const menuStateRef = useRef({
     started: false,
@@ -441,6 +470,11 @@ export default function App() {
               >
                 INIZIA GARA
               </button>
+              {installPrompt && (
+                <button type="button" className="mode-button" onClick={handleInstallApp}>
+                  INSTALLA APP
+                </button>
+              )}
               <small>
                 {hud.gamepadConnected
                   ? 'Controller: D-Pad/Stick naviga · A / Start avvia · Stick Dx camera · Y vista'
