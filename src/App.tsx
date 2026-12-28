@@ -1,0 +1,836 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  CameraMode,
+  CAR_NAMES,
+  GameMode,
+  HudState,
+  LEVEL_NAMES,
+  MUSIC_TRACKS,
+  MusicTrackId,
+  RacingGame,
+  VirtualControl,
+} from './game';
+
+const initialHud: HudState = {
+  started: false,
+  paused: false,
+  gameMode: 'evolution',
+  speed: 0,
+  gear: 'N',
+  lap: 1,
+  time: '00:00.000',
+  collision: false,
+  mode: 'orbit',
+  sound: true,
+  musicTrack: 'synthwave',
+  gamepadConnected: false,
+  level: 1,
+  levelName: 'BOSCO',
+  biomeEffect: 'GRIP BILANCIATO',
+  gateProgress: 0,
+  forkLeftName: 'DESERTO',
+  forkRightName: 'MONTAGNA',
+  showForkPrompt: false,
+  gateTime: '00:00.000',
+  lapTimes: [],
+  bestTime: null,
+  timeRemaining: 45,
+  gateReward: 45,
+  carName: 'UTILITARIA',
+  abilityName: 'AGILITÀ URBANA',
+  abilityDesc: 'Sterzo +15% reattivo · recupero rapido dai testacoda',
+  abilityActive: false,
+  boostCharge: 0,
+  maxSpeed: 120,
+  gameOver: false,
+  finished: false,
+  notice: '',
+  minimap: {
+    playerX: 0,
+    playerZ: 720,
+    playerHeading: 0,
+    roadPoints: [],
+    forkLeftPoints: [],
+    forkRightPoints: [],
+    aiPoints: [],
+    ghostPoint: null,
+  },
+};
+
+const formatCountdown = (seconds: number) => {
+  const wholeSeconds = Math.max(0, Math.ceil(seconds));
+  const minutes = Math.floor(wholeSeconds / 60).toString().padStart(2, '0');
+  const remainder = (wholeSeconds % 60).toString().padStart(2, '0');
+  return `${minutes}:${remainder}`;
+};
+
+const modes: { id: CameraMode; label: string; hint: string }[] = [
+  { id: 'chase', label: 'CHASE', hint: 'Inseguimento' },
+  { id: 'orbit', label: 'ORBIT', hint: 'Vista 3D' },
+  { id: 'cockpit', label: 'COCKPIT', hint: 'Abitacolo' },
+];
+
+const gameModes: { id: GameMode; title: string; desc: string }[] = [
+  {
+    id: 'evolution',
+    title: 'SFIDA EVOLUZIONE',
+    desc: 'Corsa a tempo attraverso 8 biomi · l’auto evolve ogni giro fino alla Formula 1.',
+  },
+  {
+    id: 'free',
+    title: 'GUIDA LIBERA',
+    desc: 'Nessun timer · scegli auto e bioma di partenza ed esplora con i bivi ai gate.',
+  },
+  {
+    id: 'time_attack',
+    title: 'TIME ATTACK · GHOST',
+    desc: 'Sfida il tuo miglior tempo con un Ghost 3D salvato automaticamente in locale.',
+  },
+];
+
+type MenuRow = 'mode' | 'car' | 'level' | 'music' | 'start';
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement>(null);
+  const gameRef = useRef<RacingGame | null>(null);
+  const [hud, setHud] = useState<HudState>(initialHud);
+  const [selectedMode, setSelectedMode] = useState<GameMode>('evolution');
+  const [selectedLevel, setSelectedLevel] = useState<number>(0);
+  const [selectedCar, setSelectedCar] = useState<number>(0);
+  const [selectedMusic, setSelectedMusic] = useState<MusicTrackId>('synthwave');
+  const [menuRow, setMenuRow] = useState<MenuRow>('mode');
+  const [showHelp, setShowHelp] = useState<boolean>(false);
+  const [biomeToastVisible, setBiomeToastVisible] = useState<boolean>(false);
+
+  const menuStateRef = useRef({
+    started: false,
+    paused: false,
+    gameOver: false,
+    finished: false,
+    selectedMode,
+    selectedLevel,
+    selectedCar,
+    selectedMusic,
+    menuRow,
+  });
+  menuStateRef.current = {
+    started: hud.started,
+    paused: hud.paused,
+    gameOver: hud.gameOver,
+    finished: hud.finished,
+    selectedMode,
+    selectedLevel,
+    selectedCar,
+    selectedMusic,
+    menuRow,
+  };
+
+  useEffect(() => {
+    if (!mountRef.current) return;
+    const game = new RacingGame(mountRef.current, (nextHud) => {
+      setHud(nextHud);
+    });
+    gameRef.current = game;
+    return () => {
+      game.dispose();
+      gameRef.current = null;
+    };
+  }, []);
+
+  // Keep menu music selection synced if changed via keyboard/gamepad in-game.
+  useEffect(() => {
+    setSelectedMusic(hud.musicTrack);
+  }, [hud.musicTrack]);
+
+  // Show the center biome banner briefly when starting a race or entering a new biome,
+  // then auto-hide it so the road horizon ahead stays 100% unobstructed.
+  useEffect(() => {
+    if (!hud.started) {
+      setBiomeToastVisible(false);
+      return;
+    }
+    setBiomeToastVisible(true);
+    const timer = window.setTimeout(() => setBiomeToastVisible(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [hud.started, hud.level]);
+
+  // Toggle controls help overlay with the H key during gameplay.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.repeat) return;
+      if (event.code === 'KeyH' && menuStateRef.current.started) {
+        setShowHelp((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Full Gamepad navigation for Start Menu and End Overlay (D-Pad / Left Stick + A / B / Start / Y).
+  useEffect(() => {
+    let rafId = 0;
+    let lastNavTime = 0;
+    let prevButtons: boolean[] = [];
+    let wasModalActive = false;
+
+    const poll = (now: number) => {
+      rafId = window.requestAnimationFrame(poll);
+      const st = menuStateRef.current;
+      const inMenu = !st.started;
+      const inPause = st.started && st.paused && !st.gameOver && !st.finished;
+      const inEnd = st.started && (st.gameOver || st.finished);
+      if (!inMenu && !inEnd && !inPause) {
+        wasModalActive = false;
+        prevButtons = [];
+        return;
+      }
+
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      const pad = pads.find((item) => item && item.connected);
+      if (!pad) {
+        wasModalActive = false;
+        prevButtons = [];
+        return;
+      }
+
+      if (!wasModalActive) {
+        wasModalActive = true;
+        prevButtons = pad.buttons.map((b) => !!b?.pressed);
+        return;
+      }
+
+      const pressed = (idx: number) => !!pad.buttons[idx]?.pressed;
+      const justPressed = (idx: number) => pressed(idx) && !prevButtons[idx];
+
+      if (inPause) {
+        if (justPressed(0) || justPressed(9)) {
+          gameRef.current?.setPaused(false);
+        } else if (justPressed(1)) {
+          gameRef.current?.openMenu();
+        }
+        prevButtons = pad.buttons.map((b) => !!b?.pressed);
+        return;
+      }
+
+      if (inEnd) {
+        if (justPressed(0) || justPressed(9)) {
+          gameRef.current?.restart();
+        } else if (justPressed(1)) {
+          gameRef.current?.openMenu();
+        }
+        prevButtons = pad.buttons.map((b) => !!b?.pressed);
+        return;
+      }
+
+      // Start Menu navigation
+      const rows: MenuRow[] =
+        st.selectedMode === 'evolution'
+          ? ['mode', 'music', 'start']
+          : ['mode', 'car', 'level', 'music', 'start'];
+
+      const axisX = pad.axes[0] ?? 0;
+      const axisY = pad.axes[1] ?? 0;
+      const up = pressed(12) || axisY < -0.55;
+      const down = pressed(13) || axisY > 0.55;
+      const left = pressed(14) || axisX < -0.55;
+      const right = pressed(15) || axisX > 0.55;
+
+      if (now - lastNavTime > 190) {
+        if (up || down) {
+          const curIdx = Math.max(0, rows.indexOf(st.menuRow));
+          const nextIdx = (curIdx + (down ? 1 : -1) + rows.length) % rows.length;
+          setMenuRow(rows[nextIdx]);
+          lastNavTime = now;
+        } else if (left || right) {
+          const dir = right ? 1 : -1;
+          if (st.menuRow === 'mode') {
+            const idx = gameModes.findIndex((m) => m.id === st.selectedMode);
+            setSelectedMode(gameModes[(idx + dir + gameModes.length) % gameModes.length].id);
+          } else if (st.menuRow === 'car') {
+            setSelectedCar((st.selectedCar + dir + CAR_NAMES.length) % CAR_NAMES.length);
+          } else if (st.menuRow === 'level') {
+            setSelectedLevel((st.selectedLevel + dir + LEVEL_NAMES.length) % LEVEL_NAMES.length);
+          } else if (st.menuRow === 'music') {
+            const idx = MUSIC_TRACKS.findIndex((t) => t.id === st.selectedMusic);
+            const nextTrack = MUSIC_TRACKS[(idx + dir + MUSIC_TRACKS.length) % MUSIC_TRACKS.length].id;
+            setSelectedMusic(nextTrack);
+            gameRef.current?.setMusicTrack(nextTrack);
+          }
+          lastNavTime = now;
+        }
+      }
+
+      if (justPressed(3)) {
+        // Y -> quick cycle music in menu
+        gameRef.current?.cycleMusicTrack();
+      }
+      if (justPressed(0) || justPressed(9)) {
+        // A or Start -> Launch race
+        gameRef.current?.startGame({
+          gameMode: st.selectedMode,
+          startLevel: st.selectedMode === 'evolution' ? 0 : st.selectedLevel,
+          startCar: st.selectedMode === 'evolution' ? 0 : st.selectedCar,
+          musicTrack: st.selectedMusic,
+        });
+      }
+
+      prevButtons = pad.buttons.map((b) => !!b?.pressed);
+    };
+
+    rafId = window.requestAnimationFrame(poll);
+    return () => window.cancelAnimationFrame(rafId);
+  }, []);
+
+  const changeMode = (mode: CameraMode) => {
+    gameRef.current?.setCameraMode(mode);
+  };
+
+  const chooseMusic = (track: MusicTrackId) => {
+    setSelectedMusic(track);
+    gameRef.current?.setMusicTrack(track);
+  };
+
+  const startRace = () => {
+    gameRef.current?.startGame({
+      gameMode: selectedMode,
+      startLevel: selectedMode === 'evolution' ? 0 : selectedLevel,
+      startCar: selectedMode === 'evolution' ? 0 : selectedCar,
+      musicTrack: selectedMusic,
+    });
+  };
+
+  const openMenu = () => {
+    gameRef.current?.openMenu();
+  };
+
+  const togglePause = () => {
+    gameRef.current?.togglePause();
+  };
+
+  const restart = () => {
+    gameRef.current?.restart();
+  };
+
+  const bindTouch = (control: VirtualControl) => ({
+    onPointerDown: (e: React.PointerEvent) => {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      gameRef.current?.setVirtualControl(control, true);
+    },
+    onPointerUp: () => gameRef.current?.setVirtualControl(control, false),
+    onPointerCancel: () => gameRef.current?.setVirtualControl(control, false),
+  });
+
+  const speedPercent = Math.min(100, (hud.speed / Math.max(1, hud.maxSpeed)) * 100);
+  const firstLap = hud.lap - hud.lapTimes.length + (hud.finished ? 1 : 0);
+  const currentTrackMeta = MUSIC_TRACKS.find((t) => t.id === hud.musicTrack) ?? MUSIC_TRACKS[0];
+
+  const toMinimapXY = (wx: number, wz: number): [number, number] => {
+    const dx = wx - hud.minimap.playerX;
+    const dz = wz - hud.minimap.playerZ;
+    // Map x in [-95, +95] -> [10, 110], z in [-240, +45] -> [10, 130]
+    const mx = 60 + dx * 0.52;
+    const my = 110 + dz * 0.41;
+    return [mx, my];
+  };
+  const toPolyline = (pts: [number, number][]) =>
+    pts
+      .map(([wx, wz]) => {
+        const [mx, my] = toMinimapXY(wx, wz);
+        return `${mx.toFixed(1)},${my.toFixed(1)}`;
+      })
+      .join(' ');
+
+  return (
+    <main className={`app ${hud.mode === 'cockpit' ? 'cockpit-mode' : ''} ${!hud.started ? 'menu-open' : ''}`}>
+      <div ref={mountRef} className="game-canvas" />
+      <div className="vignette" />
+
+      {!hud.started && (
+        <div className="start-overlay" role="dialog" aria-modal="true">
+          <section className="start-card panel">
+            <div className="start-brand">
+              <div className="brand-mark">A</div>
+              <div className="brand-copy">
+                <strong>APEX</strong>
+                <span>RACING</span>
+              </div>
+              {hud.gamepadConnected && (
+                <span className="gamepad-pill">CONTROLLER CONNESSO</span>
+              )}
+            </div>
+            <p className="start-subtitle">
+              Dalla Utilitaria alla Formula 1 attraverso 8 biomi terrestri e spaziali.
+            </p>
+
+            <div className={`mode-cards ${menuRow === 'mode' ? 'pad-focus' : ''}`}>
+              {gameModes.map((gm) => (
+                <button
+                  key={gm.id}
+                  type="button"
+                  className={`mode-card ${selectedMode === gm.id ? 'selected' : ''}`}
+                  onClick={() => {
+                    setSelectedMode(gm.id);
+                    setMenuRow('mode');
+                  }}
+                >
+                  <strong>{gm.title}</strong>
+                  <span>{gm.desc}</span>
+                </button>
+              ))}
+            </div>
+
+            {selectedMode !== 'evolution' && (
+              <div className="start-pickers">
+                <label className={`picker-field ${menuRow === 'car' ? 'pad-focus' : ''}`}>
+                  <span>VEICOLO</span>
+                  <select
+                    value={selectedCar}
+                    onChange={(e) => setSelectedCar(Number(e.target.value))}
+                  >
+                    {CAR_NAMES.map((name, idx) => (
+                      <option key={name} value={idx}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className={`picker-field ${menuRow === 'level' ? 'pad-focus' : ''}`}>
+                  <span>PAESAGGIO</span>
+                  <select
+                    value={selectedLevel}
+                    onChange={(e) => setSelectedLevel(Number(e.target.value))}
+                  >
+                    {LEVEL_NAMES.map((name, idx) => (
+                      <option key={name} value={idx}>
+                        {idx + 1}. {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
+
+            <div className={`music-picker ${menuRow === 'music' ? 'pad-focus' : ''}`}>
+              <div className="music-picker-head">
+                <span>COLONNA SONORA</span>
+                <small>{MUSIC_TRACKS.find((t) => t.id === selectedMusic)?.desc}</small>
+              </div>
+              <div className="music-pills">
+                {MUSIC_TRACKS.map((track) => (
+                  <button
+                    key={track.id}
+                    type="button"
+                    className={`music-pill ${selectedMusic === track.id ? 'selected' : ''}`}
+                    onClick={() => {
+                      chooseMusic(track.id);
+                      setMenuRow('music');
+                    }}
+                  >
+                    {track.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="start-actions">
+              <button
+                type="button"
+                className={`restart-button start-go ${menuRow === 'start' ? 'pad-focus' : ''}`}
+                onClick={startRace}
+              >
+                INIZIA GARA
+              </button>
+              <small>
+                {hud.gamepadConnected
+                  ? 'Controller: D-Pad/Stick naviga · A / Start avvia · Stick Dx camera · Y vista'
+                  : 'Tastiera · Gamepad (navigazione + camera) · Touch supportati'}
+              </small>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {hud.started && (
+        <>
+          <header className="topbar hud">
+            <div className="topbar-left">
+              <div className="brand">
+                <div className="brand-mark">A</div>
+                <div className="brand-copy">
+                  <strong>APEX</strong>
+                  <span>RACING</span>
+                </div>
+              </div>
+              <nav className="mode-switch panel" aria-label="Modalità visuale">
+                {modes.map((mode) => (
+                  <button
+                    key={mode.id}
+                    className={hud.mode === mode.id ? 'mode-button active' : 'mode-button'}
+                    onClick={() => changeMode(mode.id)}
+                    title={mode.hint}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+                <button
+                  className={`mode-button ${showHelp ? 'active' : ''}`}
+                  onClick={() => setShowHelp((prev) => !prev)}
+                  title="Mostra/nascondi controlli (H)"
+                >
+                  ?
+                </button>
+                <button className="mode-button" onClick={togglePause} title="Metti in pausa (P / ESC)">
+                  PAUSA
+                </button>
+                <button className="mode-button menu-btn" onClick={openMenu} title="Torna al menu">
+                  MENU
+                </button>
+              </nav>
+            </div>
+
+            <div className="journey-bar panel" aria-label="Progresso viaggio">
+              <div className="journey-meta">
+                <span className="journey-biome">{hud.level || 1}/8 · {hud.levelName || 'BOSCO'}</span>
+                <span className="journey-effect">{hud.biomeEffect}</span>
+              </div>
+              <div className="journey-dots">
+                {LEVEL_NAMES.map((name, idx) => (
+                  <span
+                    key={name}
+                    title={name}
+                    className={`journey-dot ${idx + 1 === hud.level ? 'current' : idx + 1 < hud.level ? 'done' : ''}`}
+                  />
+                ))}
+              </div>
+              <div className="journey-track">
+                <span style={{ width: `${Math.round(hud.gateProgress * 100)}%` }} />
+              </div>
+            </div>
+
+            <div className="topbar-right">
+              <div className="race-stats panel">
+                <span>
+                  {hud.gameMode === 'evolution'
+                    ? `TEMPO · GIRO ${hud.lap}/6`
+                    : hud.gameMode === 'time_attack'
+                      ? `TIME ATTACK · GIRO ${hud.lap}`
+                      : `GUIDA LIBERA · GIRO ${hud.lap}`}
+                </span>
+                {hud.gameMode === 'evolution' ? (
+                  <strong className={`countdown ${hud.timeRemaining <= 10 ? 'danger' : ''}`}>
+                    {formatCountdown(hud.timeRemaining)}
+                  </strong>
+                ) : (
+                  <strong className="countdown">{hud.time}</strong>
+                )}
+                <div className="timer">
+                  {hud.bestTime
+                    ? `BEST ${hud.bestTime}`
+                    : `LV ${String(hud.level || 1).padStart(2, '0')} · ${hud.time}`}
+                </div>
+              </div>
+              <div className="audio-controls">
+                <button
+                  className="music-toggle panel"
+                  onClick={() => gameRef.current?.cycleMusicTrack()}
+                  title="Cambia traccia musicale (T / D-Pad ↓)"
+                >
+                  <span className="music-tag">♫</span>
+                  <span>{currentTrackMeta.name}</span>
+                </button>
+                <button
+                  className={`sound-toggle panel ${hud.sound ? 'on' : ''}`}
+                  onClick={() => gameRef.current?.toggleSound()}
+                  title="Attiva/disattiva audio e musica (M)"
+                >
+                  <span className="sound-icon">{hud.sound ? '♪' : '×'}</span>
+                  <span>{hud.sound ? 'ON' : 'OFF'}</span>
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {biomeToastVisible && !hud.showForkPrompt && (
+            <div className="level-banner panel hud" role="status">
+              <span>PAESAGGIO {hud.level || 1}/8</span>
+              <strong>{hud.levelName || 'BOSCO'}</strong>
+              <em className="biome-effect">{hud.biomeEffect}</em>
+            </div>
+          )}
+
+          {hud.showForkPrompt && (
+            <div className="fork-prompt panel hud" role="status">
+              <div className="fork-side left">
+                <span>← SINISTRA</span>
+                <strong>{hud.forkLeftName}</strong>
+              </div>
+              <div className="fork-divider">BIVIO GATE</div>
+              <div className="fork-side right">
+                <span>DESTRA →</span>
+                <strong>{hud.forkRightName}</strong>
+                {hud.gameMode === 'evolution' && <em>+3 SEC BONUS</em>}
+              </div>
+            </div>
+          )}
+
+          {(hud.lapTimes.length > 0 || hud.bestTime || hud.gateTime !== '00:00.000') && (
+            <aside className="laps-panel panel hud">
+              <span className="panel-label">TEMPI</span>
+              <div className="lap-gate-row">
+                <span>ULTIMO GATE</span>
+                <strong>{hud.gateTime}</strong>
+              </div>
+              {hud.bestTime && (
+                <div className="lap-gate-row">
+                  <span>RECORD GHOST</span>
+                  <strong>{hud.bestTime}</strong>
+                </div>
+              )}
+              {hud.lapTimes.length > 0 && (
+                <div className="lap-times">
+                  <span className="lap-times-label">ULTIMI GIRI</span>
+                  {hud.lapTimes.slice(-3).map((time, index) => (
+                    <div className="lap-time-row" key={index}>
+                      <span>GIRO {firstLap + Math.max(0, hud.lapTimes.length - 3) + index}</span>
+                      <strong>{time}</strong>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </aside>
+          )}
+
+          <div className={`collision-message ${hud.collision ? 'visible' : ''}`}>COLLISIONE!</div>
+          {hud.notice && <div className="game-notice hud" role="status">{hud.notice}</div>}
+
+          <aside className="minimap-panel panel hud" aria-label="Radar tracciato">
+            <span className="panel-label">RADAR</span>
+            <svg viewBox="0 0 120 136" className="minimap-svg">
+              {hud.minimap.roadPoints.length > 1 && (
+                <polyline
+                  points={toPolyline(hud.minimap.roadPoints)}
+                  fill="none"
+                  stroke="rgba(244,241,222,0.75)"
+                  strokeWidth="7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              )}
+              {hud.minimap.forkLeftPoints.length > 1 && (
+                <polyline
+                  points={toPolyline(hud.minimap.forkLeftPoints)}
+                  fill="none"
+                  stroke="#5ce1e6"
+                  strokeWidth="5.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              )}
+              {hud.minimap.forkRightPoints.length > 1 && (
+                <polyline
+                  points={toPolyline(hud.minimap.forkRightPoints)}
+                  fill="none"
+                  stroke="#ffd166"
+                  strokeWidth="5.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              )}
+              {hud.minimap.aiPoints.map(([ax, az], idx) => {
+                const [mx, my] = toMinimapXY(ax, az);
+                return <circle key={idx} cx={mx} cy={my} r="2.6" fill="#ff5a36" />;
+              })}
+              {hud.minimap.ghostPoint && (() => {
+                const [gx, gy] = toMinimapXY(hud.minimap.ghostPoint[0], hud.minimap.ghostPoint[1]);
+                return <circle cx={gx} cy={gy} r="3.2" fill="#5ce1e6" stroke="#fff" strokeWidth="1" />;
+              })()}
+              <g transform={`translate(60, 110) rotate(${(-hud.minimap.playerHeading * 180) / Math.PI})`}>
+                <polygon points="0,-5.5 4.2,4.5 0,2.2 -4.2,4.5" fill="#ffffff" stroke="#ff5a36" strokeWidth="1.2" />
+              </g>
+            </svg>
+          </aside>
+
+          <section className="speed-panel panel hud">
+            <div className="speed-heading">
+              <span>VELOCITÀ</span>
+              <span className="live-dot" />
+            </div>
+            <div className="speed-readout">
+              <strong>{String(hud.speed).padStart(3, '0')}</strong>
+              <span>KM/H</span>
+            </div>
+            <div className="speed-track">
+              <span style={{ width: `${speedPercent}%` }} />
+            </div>
+            <div className="gear-row">
+              <span>MARCIA</span>
+              <strong>{hud.gear}</strong>
+            </div>
+          </section>
+
+          <aside className="evolution-panel panel hud">
+            <div className="evolution-head">
+              <strong>{hud.carName}</strong>
+              <span className="evolution-max">{hud.maxSpeed} KM/H</span>
+            </div>
+            <div className={`ability-box ${hud.abilityActive ? 'active' : ''}`}>
+              <div className="ability-header">
+                <b>{hud.abilityName}</b>
+                {hud.gameMode === 'evolution' && <span>GATE +{hud.gateReward}s</span>}
+              </div>
+              {(hud.boostCharge > 0 || hud.carName.includes('CABRIO') || hud.carName.includes('SPORTIVA') || hud.carName.includes('FORMULA')) && (
+                <div className="boost-bar" aria-label="Carica turbo">
+                  <span style={{ width: `${hud.boostCharge}%` }} />
+                </div>
+              )}
+            </div>
+          </aside>
+
+          {showHelp && (
+            <aside className="help-panel panel hud">
+              <div className="help-head">
+                <span className="panel-label">
+                  {hud.gamepadConnected ? 'CONTROLLI CONTROLLER' : 'CONTROLLI'}
+                </span>
+                <small>H per chiudere</small>
+              </div>
+              {hud.gamepadConnected ? (
+                <>
+                  <div className="help-row">
+                    <kbd>RT</kbd><kbd>LT</kbd>
+                    <span>gas / freno · Stick Sx sterza</span>
+                  </div>
+                  <div className="help-row">
+                    <kbd>R-STICK</kbd>
+                    <span>muovi camera · R3 ricentra</span>
+                  </div>
+                  <div className="help-row">
+                    <kbd>Y</kbd>
+                    <span>cambia vista (Chase/Orbit/Cockpit)</span>
+                  </div>
+                  <div className="help-row">
+                    <kbd>X</kbd><kbd>LB</kbd>
+                    <span>drift / boost ERS</span>
+                  </div>
+                  <div className="help-row">
+                    <kbd>D-PAD</kbd>
+                    <span>↑ paesaggio · ↓ musica</span>
+                  </div>
+                  <div className="help-row">
+                    <kbd>START</kbd>
+                    <span>pausa · Back riposiziona</span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="help-row">
+                    <div className="keys">
+                      <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>
+                    </div>
+                    <span>guida l'auto</span>
+                  </div>
+                  <div className="help-row">
+                    <kbd>SPACE</kbd>
+                    <span>freno a mano · drift in curva</span>
+                  </div>
+                  <div className="help-row">
+                    <kbd>SHIFT</kbd>
+                    <span>boost / ERS (Cabrio · Sportiva · F1)</span>
+                  </div>
+                  <div className="help-row">
+                    <kbd>C</kbd>
+                    <span>vista abitacolo · mouse look</span>
+                  </div>
+                  <div className="help-row">
+                    <kbd>T</kbd><kbd>N</kbd>
+                    <span>cambia musica · cambia paesaggio</span>
+                  </div>
+                  <div className="help-row">
+                    <kbd>P</kbd><kbd>R</kbd>
+                    <span>pausa (ESC) · riposiziona</span>
+                  </div>
+                </>
+              )}
+            </aside>
+          )}
+
+          {hud.mode === 'cockpit' && (
+            <div className="cockpit-hint panel">
+              <span className="panel-label">VISTA ABITACOLO</span>
+              <strong>{hud.gamepadConnected ? 'Usa lo Stick Destro per guardare intorno' : 'Trascina il mouse per guardare intorno'}</strong>
+              <span>La vista torna avanti in movimento · {hud.gamepadConnected ? 'Y per cambiare vista' : 'C per uscire'}</span>
+            </div>
+          )}
+
+          <div className="touch-controls" aria-label="Controlli touch">
+            <div className="touch-cluster left">
+              <button type="button" className="touch-btn" {...bindTouch('left')}>◀</button>
+              <button type="button" className="touch-btn" {...bindTouch('right')}>▶</button>
+            </div>
+            <div className="touch-cluster right">
+              <button type="button" className="touch-btn small" {...bindTouch('handbrake')}>DRIFT</button>
+              <button type="button" className="touch-btn small accent" {...bindTouch('boost')}>BOOST</button>
+              <button type="button" className="touch-btn brake" {...bindTouch('brake')}>FRENO</button>
+              <button type="button" className="touch-btn gas" {...bindTouch('accelerate')}>GAS</button>
+            </div>
+          </div>
+
+          {hud.paused && !hud.gameOver && !hud.finished && (
+            <div className="end-overlay pause-overlay" role="dialog" aria-modal="true">
+              <section className="end-card panel">
+                <span className="panel-label">GARA IN PAUSA</span>
+                <h1>PAUSA</h1>
+                <p>Il cronometro è fermo. Riprendi quando sei pronto.</p>
+                <div className="pause-hints">
+                  <span>{hud.gamepadConnected ? 'RT/LT Gas/Freno · X Drift · LB Boost · Y Vista · D-Pad ↑/↓ Bioma/Musica' : 'WASD Guida · SPACE Drift · SHIFT Boost · C Abitacolo · N Bioma · T Musica · H Controlli'}</span>
+                </div>
+                <div className="end-actions">
+                  <button className="restart-button" onClick={togglePause}>
+                    RIPRENDI <kbd>{hud.gamepadConnected ? 'A' : 'P'}</kbd>
+                  </button>
+                  <button className="restart-button secondary" onClick={restart}>
+                    RIAVVIA
+                  </button>
+                  <button className="restart-button secondary" onClick={openMenu}>
+                    MENU {hud.gamepadConnected && <kbd>B</kbd>}
+                  </button>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {(hud.gameOver || hud.finished) && (
+            <div className={`end-overlay ${hud.finished ? 'finale' : 'game-over'}`} role="dialog" aria-modal="true">
+              <section className="end-card panel">
+                <span className="panel-label">
+                  {hud.finished ? 'FORMULA 1 COMPLETATA' : 'SFIDA TERMINATA'}
+                </span>
+                <h1>{hud.finished ? 'TITOLI DI CODA' : 'TEMPO SCADUTO'}</h1>
+                {hud.finished ? (
+                  <>
+                    <p>Hai completato tutti i paesaggi con la Formula 1.</p>
+                    <p className="credits">
+                      GIOCO REALIZZATO DA Gennaro Mogavero e Camilla&amp;Leonardo.
+                    </p>
+                  </>
+                ) : (
+                  <p>Il countdown è terminato. Riprova per riprendere la sfida.</p>
+                )}
+                <div className="end-actions">
+                  <button className="restart-button" onClick={restart}>
+                    RIPARTI <kbd>{hud.gamepadConnected ? 'A' : 'R'}</kbd>
+                  </button>
+                  <button className="restart-button secondary" onClick={openMenu}>
+                    MENU {hud.gamepadConnected && <kbd>B</kbd>}
+                  </button>
+                </div>
+              </section>
+            </div>
+          )}
+
+        </>
+      )}
+    </main>
+  );
+}

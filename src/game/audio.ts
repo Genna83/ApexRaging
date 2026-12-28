@@ -1,0 +1,954 @@
+import {
+  CAR_MODELS,
+  clamp,
+  EngineAudioLayer,
+  LEVELS,
+  midiToFrequency,
+  MUSIC_TRACKS,
+  MusicTrackId,
+} from './types';
+
+export interface AudioFrameState {
+  started: boolean;
+  speed: number;
+  maxSpeedKmh: number;
+  throttle: boolean;
+  carModelIndex: number;
+  levelIndex: number;
+  cockpit: boolean;
+  driftIntensity: number;
+  spinning: boolean;
+  boostActive: boolean;
+  slipstreamActive: boolean;
+  urgentCountdown: boolean;
+  gameOverOrFinished: boolean;
+}
+
+interface TrackPattern {
+  bpm: number;
+  chords: number[][];
+  bass: number[];
+  lead: (number | null)[];
+  kickSteps: number[];
+  snareSteps: number[];
+  hatSteps: number[];
+  bassWave: OscillatorType;
+  leadWave: OscillatorType;
+  leadCutoff: number;
+  chordCutoff: number;
+}
+
+const TRACK_PATTERNS: Record<Exclude<MusicTrackId, 'off'>, TrackPattern> = {
+  synthwave: {
+    bpm: 116,
+    chords: [
+      [57, 60, 64, 67], // Am7
+      [53, 57, 60, 64], // Fmaj7
+      [55, 60, 64, 67], // C/G
+      [55, 59, 62, 67], // G
+    ],
+    bass: [45, 41, 48, 43], // A2, F2, C3, G2
+    lead: [72, null, 76, 79, 76, null, 72, 74, 76, null, 79, 81, 79, null, 76, 74],
+    kickSteps: [0, 4, 8, 12],
+    snareSteps: [4, 12],
+    hatSteps: [0, 2, 4, 6, 8, 10, 12, 14],
+    bassWave: 'sawtooth',
+    leadWave: 'triangle',
+    leadCutoff: 2400,
+    chordCutoff: 1500,
+  },
+  lofi_chill: {
+    bpm: 92,
+    chords: [
+      [50, 57, 60, 64], // Dm9
+      [55, 59, 62, 65], // G7
+      [52, 55, 59, 64], // Cmaj7
+      [57, 61, 64, 67], // A7
+    ],
+    bass: [38, 43, 48, 45], // D2, G2, C3, A2
+    lead: [69, null, null, 72, null, 76, null, null, 74, null, 72, null, 69, null, 67, null],
+    kickSteps: [0, 7, 10],
+    snareSteps: [4, 12],
+    hatSteps: [2, 6, 10, 14],
+    bassWave: 'triangle',
+    leadWave: 'sine',
+    leadCutoff: 1700,
+    chordCutoff: 1150,
+  },
+  cyber_f1: {
+    bpm: 134,
+    chords: [
+      [52, 55, 59, 64], // Em
+      [48, 55, 60, 64], // C
+      [50, 57, 62, 66], // D
+      [47, 54, 59, 62], // Bm
+    ],
+    bass: [40, 36, 38, 35], // E2, C2, D2, B1
+    lead: [76, 79, null, 83, 79, 76, 74, null, 76, 79, 83, 86, 83, null, 79, 76],
+    kickSteps: [0, 4, 8, 12, 14],
+    snareSteps: [4, 12],
+    hatSteps: [0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 14],
+    bassWave: 'sawtooth',
+    leadWave: 'square',
+    leadCutoff: 2800,
+    chordCutoff: 1900,
+  },
+  cosmic: {
+    bpm: 104,
+    chords: [
+      [53, 57, 60, 64], // Fmaj7
+      [55, 59, 62, 66], // Gmaj7
+      [52, 55, 59, 62], // Em7
+      [57, 60, 64, 67], // Am7
+    ],
+    bass: [41, 43, 40, 45], // F2, G2, E2, A2
+    lead: [76, null, 79, null, 84, null, 79, 76, 74, null, 76, null, 79, null, 83, null],
+    kickSteps: [0, 8],
+    snareSteps: [12],
+    hatSteps: [2, 6, 10, 14],
+    bassWave: 'triangle',
+    leadWave: 'sine',
+    leadCutoff: 3200,
+    chordCutoff: 1800,
+  },
+};
+
+export class AudioEngine {
+  private audioContext: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private brownNoiseBuffer: AudioBuffer | null = null;
+  private whiteNoiseBuffer: AudioBuffer | null = null;
+  private ambientGain: GainNode | null = null;
+  private ambientFilter: BiquadFilterNode | null = null;
+  private engineGain: GainNode | null = null;
+  private engineFilter: BiquadFilterNode | null = null;
+  private engineLayers: EngineAudioLayer[] = [];
+  private enginePulseGain: GainNode | null = null;
+  private engineLfo: OscillatorNode | null = null;
+  private engineLfoGain: GainNode | null = null;
+  private engineNoiseFilter: BiquadFilterNode | null = null;
+  private engineNoiseGain: GainNode | null = null;
+  private engineTurboFilter: BiquadFilterNode | null = null;
+  private engineTurboGain: GainNode | null = null;
+  private driftNoiseFilter: BiquadFilterNode | null = null;
+  private driftNoiseGain: GainNode | null = null;
+  private driftSquealOsc: OscillatorNode | null = null;
+  private driftSquealGain: GainNode | null = null;
+  private musicGain: GainNode | null = null;
+  private musicStepIndex = 0;
+  private musicBarIndex = 0;
+  private nextMusicStepTime = 0;
+  private musicTrack: MusicTrackId = 'synthwave';
+  private audioSources: (OscillatorNode | AudioBufferSourceNode)[] = [];
+  private nextBirdTime = 0;
+  private lastGear = 0;
+  public soundOn = true;
+
+  getMusicTrack(): MusicTrackId {
+    return this.musicTrack;
+  }
+
+  setMusicTrack(track: MusicTrackId) {
+    this.musicTrack = track;
+    this.musicStepIndex = 0;
+    this.musicBarIndex = 0;
+    if (this.audioContext) {
+      this.nextMusicStepTime = this.audioContext.currentTime + 0.05;
+    }
+  }
+
+  cycleMusicTrack(): MusicTrackId {
+    const idx = MUSIC_TRACKS.findIndex((t) => t.id === this.musicTrack);
+    const next = MUSIC_TRACKS[(idx + 1) % MUSIC_TRACKS.length].id;
+    this.setMusicTrack(next);
+    return next;
+  }
+
+  ensureAudio() {
+    if (!this.audioContext) this.initAudio();
+    if (this.audioContext && this.audioContext.state !== 'running') {
+      void this.audioContext.resume().catch(() => undefined);
+    }
+    if (this.audioContext && this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(this.soundOn ? 0.72 : 0, this.audioContext.currentTime, 0.03);
+    }
+  }
+
+  private createNoiseBuffers(context: AudioContext) {
+    const length = context.sampleRate * 2;
+    const brown = context.createBuffer(1, length, context.sampleRate);
+    const brownData = brown.getChannelData(0);
+    const white = context.createBuffer(1, length, context.sampleRate);
+    const whiteData = white.getChannelData(0);
+
+    let last = 0;
+    for (let i = 0; i < length; i += 1) {
+      const sample = Math.random() * 2 - 1;
+      whiteData[i] = sample * 0.65;
+      last = (last + 0.02 * sample) / 1.02;
+      brownData[i] = last * 3.5;
+    }
+    this.brownNoiseBuffer = brown;
+    this.whiteNoiseBuffer = white;
+  }
+
+  private autoDisconnect(source: AudioScheduledSourceNode, ...nodes: AudioNode[]) {
+    source.onended = () => {
+      try {
+        source.disconnect();
+      } catch {
+        // Already disconnected.
+      }
+      nodes.forEach((node) => {
+        try {
+          node.disconnect();
+        } catch {
+          // Already disconnected.
+        }
+      });
+    };
+  }
+
+  private initAudio() {
+    const AudioContextConstructor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioContextConstructor) return;
+    const context = new AudioContextConstructor();
+    this.audioContext = context;
+
+    const master = context.createGain();
+    master.gain.value = this.soundOn ? 0.72 : 0;
+    const compressor = context.createDynamicsCompressor();
+    compressor.threshold.value = -16;
+    compressor.knee.value = 14;
+    compressor.ratio.value = 4;
+    compressor.attack.value = 0.003;
+    compressor.release.value = 0.2;
+    master.connect(compressor);
+    compressor.connect(context.destination);
+    this.masterGain = master;
+
+    this.createNoiseBuffers(context);
+
+    // Wind uses warm brown noise.
+    const wind = context.createBufferSource();
+    wind.buffer = this.brownNoiseBuffer;
+    wind.loop = true;
+    const windFilter = context.createBiquadFilter();
+    windFilter.type = 'lowpass';
+    windFilter.frequency.value = 520;
+    windFilter.Q.value = 0.6;
+    const ambientGain = context.createGain();
+    ambientGain.gain.value = 0.0001;
+    wind.connect(windFilter);
+    windFilter.connect(ambientGain);
+    ambientGain.connect(master);
+    wind.start();
+    this.audioSources.push(wind);
+    this.ambientGain = ambientGain;
+    this.ambientFilter = windFilter;
+
+    // Engine master bus
+    const engineGain = context.createGain();
+    engineGain.gain.value = 0.0001;
+    const engineFilter = context.createBiquadFilter();
+    engineFilter.type = 'lowpass';
+    engineFilter.frequency.value = 700;
+    engineFilter.Q.value = 0.8;
+    const enginePulse = context.createGain();
+    enginePulse.gain.value = 0.85;
+    enginePulse.connect(engineFilter);
+    engineFilter.connect(engineGain);
+    engineGain.connect(master);
+    this.engineGain = engineGain;
+    this.engineFilter = engineFilter;
+    this.enginePulseGain = enginePulse;
+
+    // Sub-harmonic cylinder pulse LFO
+    const engineLfo = context.createOscillator();
+    const engineLfoGain = context.createGain();
+    engineLfo.type = 'sine';
+    engineLfo.frequency.value = 24;
+    engineLfoGain.gain.value = 0.14;
+    engineLfo.connect(engineLfoGain);
+    engineLfoGain.connect(enginePulse.gain);
+    engineLfo.start();
+    this.audioSources.push(engineLfo);
+    this.engineLfo = engineLfo;
+    this.engineLfoGain = engineLfoGain;
+
+    const addEngineLayer = (
+      kind: EngineAudioLayer['kind'],
+      waveform: OscillatorType,
+      ratio: number,
+      level: number,
+    ) => {
+      const oscillator = context.createOscillator();
+      oscillator.type = waveform;
+      oscillator.frequency.value = 48 * ratio;
+      const gain = context.createGain();
+      gain.gain.value = level;
+      oscillator.connect(gain);
+      gain.connect(enginePulse);
+      oscillator.start();
+      this.audioSources.push(oscillator);
+      this.engineLayers.push({ oscillator, gain, ratio, level, kind });
+    };
+    addEngineLayer('primary', 'sawtooth', 1, 0.16);
+    addEngineLayer('sub', 'triangle', 0.5, 0.09);
+    addEngineLayer('harmonic', 'square', 2, 0.035);
+    addEngineLayer('upper', 'sine', 2, 0.018);
+    addEngineLayer('detuned', 'sawtooth', 1.006, 0.045);
+
+    // Intake rumble (brown noise)
+    const intakeNoiseSource = context.createBufferSource();
+    intakeNoiseSource.buffer = this.brownNoiseBuffer;
+    intakeNoiseSource.loop = true;
+    const engineNoiseFilter = context.createBiquadFilter();
+    engineNoiseFilter.type = 'bandpass';
+    engineNoiseFilter.frequency.value = 900;
+    engineNoiseFilter.Q.value = 1.1;
+    const engineNoiseGain = context.createGain();
+    engineNoiseGain.gain.value = 0.0001;
+    intakeNoiseSource.connect(engineNoiseFilter);
+    engineNoiseFilter.connect(engineNoiseGain);
+    engineNoiseGain.connect(enginePulse);
+    intakeNoiseSource.start();
+    this.audioSources.push(intakeNoiseSource);
+    this.engineNoiseFilter = engineNoiseFilter;
+    this.engineNoiseGain = engineNoiseGain;
+
+    // High-frequency white noise source for crisp turbo/ERS hiss and tire drift screech
+    const brightNoiseSource = context.createBufferSource();
+    brightNoiseSource.buffer = this.whiteNoiseBuffer;
+    brightNoiseSource.loop = true;
+
+    const engineTurboFilter = context.createBiquadFilter();
+    engineTurboFilter.type = 'bandpass';
+    engineTurboFilter.frequency.value = 2400;
+    engineTurboFilter.Q.value = 2.4;
+    const engineTurboGain = context.createGain();
+    engineTurboGain.gain.value = 0.0001;
+    brightNoiseSource.connect(engineTurboFilter);
+    engineTurboFilter.connect(engineTurboGain);
+    engineTurboGain.connect(master);
+    this.engineTurboFilter = engineTurboFilter;
+    this.engineTurboGain = engineTurboGain;
+
+    const driftNoiseFilter = context.createBiquadFilter();
+    driftNoiseFilter.type = 'bandpass';
+    driftNoiseFilter.frequency.value = 1850;
+    driftNoiseFilter.Q.value = 5.0;
+    const driftNoiseGain = context.createGain();
+    driftNoiseGain.gain.value = 0.0001;
+    brightNoiseSource.connect(driftNoiseFilter);
+    driftNoiseFilter.connect(driftNoiseGain);
+    driftNoiseGain.connect(master);
+    brightNoiseSource.start();
+    this.audioSources.push(brightNoiseSource);
+    this.driftNoiseFilter = driftNoiseFilter;
+    this.driftNoiseGain = driftNoiseGain;
+
+    const driftSquealOsc = context.createOscillator();
+    driftSquealOsc.type = 'triangle';
+    driftSquealOsc.frequency.value = 1180;
+    const driftSquealFilter = context.createBiquadFilter();
+    driftSquealFilter.type = 'bandpass';
+    driftSquealFilter.frequency.value = 1350;
+    driftSquealFilter.Q.value = 3;
+    const driftSquealGain = context.createGain();
+    driftSquealGain.gain.value = 0.0001;
+    driftSquealOsc.connect(driftSquealFilter);
+    driftSquealFilter.connect(driftSquealGain);
+    driftSquealGain.connect(master);
+    driftSquealOsc.start();
+    this.audioSources.push(driftSquealOsc);
+    this.driftSquealOsc = driftSquealOsc;
+    this.driftSquealGain = driftSquealGain;
+
+    // Clean music bus (no continuous droning pad oscillators!)
+    const musicGain = context.createGain();
+    musicGain.gain.value = this.soundOn ? 0.52 : 0;
+    musicGain.connect(master);
+    this.musicGain = musicGain;
+
+    this.nextBirdTime = context.currentTime + 3;
+    this.nextMusicStepTime = context.currentTime + 0.1;
+  }
+
+  toggleSound() {
+    this.soundOn = !this.soundOn;
+    this.ensureAudio();
+    if (this.audioContext && this.masterGain) {
+      const now = this.audioContext.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setTargetAtTime(this.soundOn ? 0.65 : 0, now, 0.04);
+    }
+    return this.soundOn;
+  }
+
+  update(state: AudioFrameState) {
+    const context = this.audioContext;
+    if (!context) return;
+    const now = context.currentTime;
+    if (context.state === 'suspended' && this.soundOn) void context.resume().catch(() => undefined);
+
+    const maxSpeed = Math.max(1, state.maxSpeedKmh / 3.6);
+    const speedRatio = clamp(Math.abs(state.speed) / maxSpeed, 0, 1);
+    const activeRace = state.started && !state.gameOverOrFinished;
+
+    this.updateMusic(context, now, activeRace, speedRatio, state.urgentCountdown);
+    if (
+      this.engineLayers.length < 5 ||
+      !this.engineGain ||
+      !this.engineFilter ||
+      !this.enginePulseGain ||
+      !this.engineLfo ||
+      !this.engineLfoGain
+    ) return;
+
+    if (!activeRace) {
+      this.engineGain.gain.setTargetAtTime(0.0001, now, 0.08);
+      this.engineNoiseGain?.gain.setTargetAtTime(0.0001, now, 0.08);
+      this.engineTurboGain?.gain.setTargetAtTime(0.0001, now, 0.08);
+      this.driftNoiseGain?.gain.setTargetAtTime(0.0001, now, 0.06);
+      this.driftSquealGain?.gain.setTargetAtTime(0.0001, now, 0.06);
+      this.ambientGain?.gain.setTargetAtTime(0.0001, now, 0.15);
+      this.lastGear = 0;
+      return;
+    }
+
+    const throttle = state.throttle ? 1 : 0;
+    const profile = CAR_MODELS[state.carModelIndex].engine;
+    const totalGears = state.carModelIndex === 5 ? 8 : state.carModelIndex === 4 ? 6 : 5;
+    const gearPosition = speedRatio * totalGears;
+    const gear = Math.min(totalGears - 1, Math.floor(gearPosition));
+    if (gear > this.lastGear && speedRatio > 0.25 && state.carModelIndex >= 3) {
+      this.playShiftPop();
+    }
+    this.lastGear = gear;
+
+    const gearFraction = gearPosition - gear;
+    const rpm = clamp(0.18 + gearFraction * 0.72 + throttle * 0.1 + (state.boostActive ? 0.08 : 0), 0.18, 1.05);
+    const frequency =
+      profile.base +
+      rpm * profile.range +
+      Math.sin(now * (18 + state.carModelIndex * 2)) * (0.8 + rpm * 1.4);
+    const cockpit = state.cockpit;
+    const biomeDetail = LEVELS[state.levelIndex].detail;
+    const isMoonVacuum = biomeDetail === 'moon';
+
+    this.engineLayers.forEach((layer) => {
+      const waveform = layer.kind === 'primary'
+        ? profile.waveform
+        : layer.kind === 'sub'
+          ? profile.subWaveform
+          : layer.kind === 'harmonic'
+            ? profile.harmonicWaveform
+            : layer.kind === 'upper'
+              ? 'sine'
+              : 'sawtooth';
+      const ratio = layer.kind === 'harmonic' ? profile.harmonic : layer.ratio;
+      const loadBoost = layer.kind === 'harmonic' ? 0.65 + throttle * 0.35 : 1;
+      layer.oscillator.type = waveform;
+      layer.oscillator.frequency.setTargetAtTime(frequency * ratio, now, 0.045);
+      layer.gain.gain.setTargetAtTime(layer.level * (0.72 + rpm * 0.28) * loadBoost, now, 0.08);
+    });
+    this.engineLfo.frequency.setTargetAtTime(frequency * 0.5, now, 0.045);
+    this.engineLfoGain.gain.setTargetAtTime(0.1 + rpm * 0.09, now, 0.08);
+    this.enginePulseGain.gain.setTargetAtTime(0.85, now, 0.1);
+
+    const spaceMuffle = isMoonVacuum ? 0.42 : 1;
+    this.engineFilter.frequency.setTargetAtTime(
+      (profile.filter * (cockpit ? 0.55 : 1) +
+        rpm * profile.filterRange * (cockpit ? 0.35 : 2.2) +
+        throttle * 250) * spaceMuffle,
+      now,
+      0.08,
+    );
+    const volume = this.soundOn
+      ? (0.045 + rpm * 0.22 + throttle * 0.04) * profile.volume * 2.4 * (cockpit ? 1.08 : 1) * (isMoonVacuum ? 0.78 : 1)
+      : 0;
+    this.engineGain.gain.setTargetAtTime(volume, now, 0.06);
+
+    if (this.engineNoiseFilter && this.engineNoiseGain) {
+      this.engineNoiseFilter.frequency.setTargetAtTime(frequency * 4 + 300, now, 0.08);
+      this.engineNoiseGain.gain.setTargetAtTime(
+        this.soundOn ? profile.noise * (0.25 + rpm * 0.75) * (throttle ? 1 : 0.55) * spaceMuffle : 0,
+        now,
+        0.08,
+      );
+    }
+    if (this.engineTurboFilter && this.engineTurboGain) {
+      const turboFreq = state.boostActive ? 2600 + rpm * 2400 : 1800 + rpm * 2200;
+      const turboLevel = state.boostActive
+        ? 0.065
+        : state.slipstreamActive
+          ? 0.032
+          : profile.noise * rpm * 0.45;
+      this.engineTurboFilter.frequency.setTargetAtTime(turboFreq, now, 0.06);
+      this.engineTurboGain.gain.setTargetAtTime(
+        this.soundOn ? turboLevel * (cockpit ? 0.65 : 1) : 0,
+        now,
+        0.06,
+      );
+    }
+    if (this.ambientGain && this.ambientFilter) {
+      const biomeWind = LEVELS[state.levelIndex].physics.ambientWind;
+      const slipBoost = state.slipstreamActive ? 1.35 : 1;
+      const windVolume = this.soundOn
+        ? ((cockpit ? 0.015 : 0.025) + speedRatio * 0.09) * biomeWind * slipBoost
+        : 0;
+      this.ambientGain.gain.setTargetAtTime(windVolume, now, 0.25);
+      this.ambientFilter.frequency.setTargetAtTime(350 + speedRatio * 1200, now, 0.25);
+    }
+    if (this.driftNoiseFilter && this.driftNoiseGain && this.driftSquealOsc && this.driftSquealGain) {
+      const slideIntensity = clamp(Math.max(state.driftIntensity, state.spinning ? 0.85 : 0), 0, 1);
+      const activeSlide = this.soundOn ? slideIntensity * (0.45 + speedRatio * 0.55) : 0;
+      const cockpitDamp = cockpit ? 0.55 : 1;
+      const spaceDamp = isMoonVacuum ? 0.35 : 1;
+      this.driftNoiseFilter.frequency.setTargetAtTime(1600 + speedRatio * 850 + Math.sin(now * 24) * 90, now, 0.06);
+      this.driftNoiseGain.gain.setTargetAtTime(activeSlide * 0.095 * cockpitDamp * spaceDamp, now, 0.05);
+      this.driftSquealOsc.frequency.setTargetAtTime(1020 + speedRatio * 420 + Math.sin(now * 31) * 45, now, 0.06);
+      this.driftSquealGain.gain.setTargetAtTime(activeSlide * 0.028 * cockpitDamp * spaceDamp, now, 0.05);
+    }
+
+    const hasBirds = biomeDetail === 'forest' || biomeDetail === 'amazon' || biomeDetail === 'mountain';
+    if (this.soundOn && hasBirds && now >= this.nextBirdTime) {
+      this.playBird();
+      this.nextBirdTime = now + 5 + Math.random() * 9;
+    }
+  }
+
+  private updateMusic(
+    context: AudioContext,
+    now: number,
+    activeRace: boolean,
+    speedRatio: number,
+    urgentCountdown: boolean,
+  ) {
+    if (!this.musicGain) return;
+    const musicEnabled = this.soundOn && this.musicTrack !== 'off';
+    const targetGain = musicEnabled ? (activeRace ? 0.46 : 0.58) : 0;
+    this.musicGain.gain.setTargetAtTime(targetGain, now, 0.12);
+    if (!musicEnabled) return;
+
+    const pattern = TRACK_PATTERNS[this.musicTrack as Exclude<MusicTrackId, 'off'>];
+    const tempoBoost = urgentCountdown ? 1.12 : activeRace ? 1 + speedRatio * 0.07 : 0.94;
+    const stepDuration = 60 / (pattern.bpm * tempoBoost) / 4; // 16th-note step
+
+    // Catch up cleanly if the tab was backgrounded.
+    if (this.nextMusicStepTime < now - 0.25) {
+      this.nextMusicStepTime = now + 0.02;
+    }
+
+    while (this.nextMusicStepTime <= now + 0.08) {
+      this.scheduleMusicStep(context, this.nextMusicStepTime, pattern, stepDuration, activeRace);
+      this.nextMusicStepTime += stepDuration;
+      this.musicStepIndex = (this.musicStepIndex + 1) % 16;
+      if (this.musicStepIndex === 0) {
+        this.musicBarIndex = (this.musicBarIndex + 1) % pattern.chords.length;
+      }
+    }
+  }
+
+  private scheduleMusicStep(
+    context: AudioContext,
+    time: number,
+    pattern: TrackPattern,
+    stepDuration: number,
+    activeRace: boolean,
+  ) {
+    const step = this.musicStepIndex;
+    const bar = this.musicBarIndex;
+    const chord = pattern.chords[bar];
+    const bassNote = pattern.bass[bar];
+
+    // Percussion (only play full beat during race; softer groove in menu)
+    const drumScale = activeRace ? 1 : 0.55;
+    if (pattern.kickSteps.includes(step)) {
+      this.playKick(context, time, 0.22 * drumScale);
+    }
+    if (pattern.snareSteps.includes(step)) {
+      this.playSnare(context, time, 0.1 * drumScale);
+    }
+    if (pattern.hatSteps.includes(step)) {
+      this.playHiHat(context, time, (step % 4 === 2 ? 0.055 : 0.032) * drumScale);
+    }
+
+    // Crisp plucked 8th-note bass (no continuous low drone!)
+    if (step % 2 === 0) {
+      const octaveJump = step === 6 || step === 14 ? 12 : 0;
+      this.playPluck(
+        context,
+        time,
+        bassNote + octaveJump,
+        stepDuration * 1.45,
+        pattern.bassWave,
+        0.13,
+        620,
+      );
+    }
+
+    // Soft rhythmic chord stab on beat 1 (and off-beat on beat 3 for lofi/cosmic)
+    if (step === 0 || (step === 8 && (this.musicTrack === 'lofi_chill' || this.musicTrack === 'cosmic'))) {
+      this.playChordStab(context, time, chord, stepDuration * 4.5, 0.042, pattern.chordCutoff);
+    }
+
+    // Melodic lead / arpeggio
+    const leadNote = pattern.lead[step];
+    if (leadNote !== null) {
+      const transpose = bar === 1 ? -2 : bar === 2 ? 0 : bar === 3 ? -1 : 0;
+      this.playPluck(
+        context,
+        time,
+        leadNote + transpose,
+        stepDuration * 1.9,
+        pattern.leadWave,
+        0.075,
+        pattern.leadCutoff,
+      );
+    }
+  }
+
+  private playKick(context: AudioContext, time: number, level: number) {
+    if (!this.musicGain) return;
+    const osc = context.createOscillator();
+    const gain = context.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(132, time);
+    osc.frequency.exponentialRampToValueAtTime(42, time + 0.085);
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(level, time + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.14);
+    osc.connect(gain);
+    gain.connect(this.musicGain);
+    this.autoDisconnect(osc, gain);
+    osc.start(time);
+    osc.stop(time + 0.15);
+  }
+
+  private playSnare(context: AudioContext, time: number, level: number) {
+    if (!this.musicGain || !this.whiteNoiseBuffer) return;
+    const noise = context.createBufferSource();
+    noise.buffer = this.whiteNoiseBuffer;
+    const filter = context.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 1200;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(level, time + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.11);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicGain);
+    this.autoDisconnect(noise, filter, gain);
+    noise.start(time, Math.random() * 0.5, 0.12);
+  }
+
+  private playHiHat(context: AudioContext, time: number, level: number) {
+    if (!this.musicGain || !this.whiteNoiseBuffer) return;
+    const noise = context.createBufferSource();
+    noise.buffer = this.whiteNoiseBuffer;
+    const filter = context.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 6800;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(level, time + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.045);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicGain);
+    this.autoDisconnect(noise, filter, gain);
+    noise.start(time, Math.random() * 0.8, 0.05);
+  }
+
+  private playPluck(
+    context: AudioContext,
+    time: number,
+    midi: number,
+    duration: number,
+    wave: OscillatorType,
+    level: number,
+    cutoff: number,
+  ) {
+    if (!this.musicGain) return;
+    const osc = context.createOscillator();
+    const filter = context.createBiquadFilter();
+    const gain = context.createGain();
+    osc.type = wave;
+    osc.frequency.setValueAtTime(midiToFrequency(midi), time);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(cutoff * 1.4, time);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(220, cutoff * 0.45), time + duration);
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(level, time + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicGain);
+    this.autoDisconnect(osc, filter, gain);
+    osc.start(time);
+    osc.stop(time + duration + 0.02);
+  }
+
+  private playChordStab(
+    context: AudioContext,
+    time: number,
+    notes: number[],
+    duration: number,
+    level: number,
+    cutoff: number,
+  ) {
+    if (!this.musicGain) return;
+    const filter = context.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(cutoff, time);
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(level, time + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+    filter.connect(gain);
+    gain.connect(this.musicGain);
+
+    notes.forEach((midi, idx) => {
+      const osc = context.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(midiToFrequency(midi), time);
+      osc.connect(filter);
+      if (idx === notes.length - 1) {
+        this.autoDisconnect(osc, filter, gain);
+      } else {
+        this.autoDisconnect(osc);
+      }
+      osc.start(time);
+      osc.stop(time + duration + 0.02);
+    });
+  }
+
+  private playShiftPop() {
+    const context = this.audioContext;
+    const master = this.masterGain;
+    if (!context || !master || !this.soundOn || !this.brownNoiseBuffer) return;
+    const now = context.currentTime;
+    const source = context.createBufferSource();
+    source.buffer = this.brownNoiseBuffer;
+    const filter = context.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 340;
+    filter.Q.value = 1.6;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.08, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(master);
+    this.autoDisconnect(source, filter, gain);
+    source.start(now, Math.random() * 0.5, 0.1);
+  }
+
+  playSplashSound() {
+    const context = this.audioContext;
+    const master = this.masterGain;
+    if (!context || !master || !this.soundOn || !this.whiteNoiseBuffer) return;
+    const now = context.currentTime;
+    const source = context.createBufferSource();
+    source.buffer = this.whiteNoiseBuffer;
+    const filter = context.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1400, now);
+    filter.frequency.exponentialRampToValueAtTime(420, now + 0.32);
+    filter.Q.value = 1.0;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.14, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(master);
+    this.autoDisconnect(source, filter, gain);
+    source.start(now, Math.random() * 0.4, 0.36);
+  }
+
+  playLandingSound(impact = 0.6) {
+    const context = this.audioContext;
+    const master = this.masterGain;
+    if (!context || !master || !this.soundOn) return;
+    const now = context.currentTime;
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(95 + impact * 35, now);
+    oscillator.frequency.exponentialRampToValueAtTime(34, now + 0.16);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.08 + impact * 0.1, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+    oscillator.connect(gain);
+    gain.connect(master);
+    this.autoDisconnect(oscillator, gain);
+    oscillator.start(now);
+    oscillator.stop(now + 0.2);
+  }
+
+  playCountdownTick(secondsLeft: number) {
+    const context = this.audioContext;
+    const master = this.masterGain;
+    if (!context || !master || !this.soundOn) return;
+    const now = context.currentTime;
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = 'triangle';
+    oscillator.frequency.setValueAtTime(secondsLeft <= 3 ? 1120 : 840, now);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.065, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+    oscillator.connect(gain);
+    gain.connect(master);
+    this.autoDisconnect(oscillator, gain);
+    oscillator.start(now);
+    oscillator.stop(now + 0.09);
+  }
+
+  playGateSound() {
+    const context = this.audioContext;
+    const master = this.masterGain;
+    if (!context || !master || !this.soundOn) return;
+    const now = context.currentTime;
+    [660, 990].forEach((frequency, index) => {
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.setValueAtTime(frequency, now + index * 0.08);
+      gain.gain.setValueAtTime(0.0001, now + index * 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.08, now + index * 0.08 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + index * 0.08 + 0.22);
+      oscillator.connect(gain);
+      gain.connect(master);
+      this.autoDisconnect(oscillator, gain);
+      oscillator.start(now + index * 0.08);
+      oscillator.stop(now + index * 0.08 + 0.24);
+    });
+  }
+
+  playEvolutionSound(carModelIndex: number) {
+    const context = this.audioContext;
+    const master = this.masterGain;
+    if (!context || !master || !this.soundOn) return;
+    const now = context.currentTime;
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = 'sawtooth';
+    oscillator.frequency.setValueAtTime(90, now);
+    oscillator.frequency.exponentialRampToValueAtTime(420 + carModelIndex * 90, now + 0.45);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.09, now + 0.06);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+    oscillator.connect(gain);
+    gain.connect(master);
+    this.autoDisconnect(oscillator, gain);
+    oscillator.start(now);
+    oscillator.stop(now + 0.52);
+  }
+
+  playFireworkSound() {
+    const context = this.audioContext;
+    const master = this.masterGain;
+    if (!context || !master || !this.soundOn) return;
+    const now = context.currentTime;
+    const pitchJitter = 0.85 + Math.random() * 0.35;
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = 'triangle';
+    oscillator.frequency.setValueAtTime(180 * pitchJitter, now);
+    oscillator.frequency.exponentialRampToValueAtTime(1150 * pitchJitter, now + 0.18);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.085, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.46);
+    oscillator.connect(gain);
+    gain.connect(master);
+    this.autoDisconnect(oscillator, gain);
+    oscillator.start(now);
+    oscillator.stop(now + 0.48);
+  }
+
+  private playBird() {
+    const context = this.audioContext;
+    const master = this.masterGain;
+    if (!context || !master || !this.soundOn) return;
+    const now = context.currentTime;
+    for (let chirp = 0; chirp < 2; chirp += 1) {
+      const start = now + chirp * 0.16;
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = 'sine';
+      const base = 1500 + Math.random() * 1300;
+      oscillator.frequency.setValueAtTime(base, start);
+      oscillator.frequency.exponentialRampToValueAtTime(base * 1.45, start + 0.07);
+      oscillator.frequency.exponentialRampToValueAtTime(base * 0.72, start + 0.18);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.045, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.2);
+      oscillator.connect(gain);
+      gain.connect(master);
+      this.autoDisconnect(oscillator, gain);
+      oscillator.start(start);
+      oscillator.stop(start + 0.22);
+    }
+  }
+
+  playBoostSound() {
+    const context = this.audioContext;
+    const master = this.masterGain;
+    if (!context || !master || !this.soundOn) return;
+    const now = context.currentTime;
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = 'sawtooth';
+    oscillator.frequency.setValueAtTime(220, now);
+    oscillator.frequency.exponentialRampToValueAtTime(880, now + 0.22);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.075, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
+    oscillator.connect(gain);
+    gain.connect(master);
+    this.autoDisconnect(oscillator, gain);
+    oscillator.start(now);
+    oscillator.stop(now + 0.28);
+  }
+
+  playCollisionSound() {
+    const context = this.audioContext;
+    const master = this.masterGain;
+    if (!context || !master || !this.soundOn) return;
+    const now = context.currentTime;
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = 'square';
+    oscillator.frequency.setValueAtTime(105, now);
+    oscillator.frequency.exponentialRampToValueAtTime(38, now + 0.16);
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+    oscillator.connect(gain);
+    gain.connect(master);
+    this.autoDisconnect(oscillator, gain);
+    oscillator.start(now);
+    oscillator.stop(now + 0.22);
+  }
+
+  dispose() {
+    this.audioSources.forEach((source) => {
+      try {
+        source.stop();
+      } catch {
+        // Source already stopped.
+      }
+    });
+    this.audioSources = [];
+    this.engineLayers = [];
+    if (this.audioContext) void this.audioContext.close().catch(() => undefined);
+    this.audioContext = null;
+  }
+}
