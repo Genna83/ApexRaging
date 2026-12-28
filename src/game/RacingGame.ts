@@ -1828,11 +1828,31 @@ export class RacingGame {
     const maxZ = ROAD_START_Z + AI_CAR_COUNT * 12;
     const routeLength = ROAD_START_Z - minZ;
     let z = car.group.position.z;
-    const offRoadFar = distanceOutsideRoad(car.group.position.x, z) > 8;
+    const playerZ = this.player?.group.position.z ?? 720;
+    // Relative Z along driving direction (driving goes from +Z toward -Z):
+    // aheadDist > 0 means the car is ahead of the player.
+    const aheadDist = playerZ - z;
+    const nearPlayerView = aheadDist > -90 && aheadDist < 235;
+    const offRoadFar = distanceOutsideRoad(car.group.position.x, z) > 12;
+
+    // Never teleport an AI car while it is inside or near the player's camera view!
+    if (nearPlayerView && z >= minZ - 20 && z <= maxZ + 20) {
+      return;
+    }
     if (z >= minZ && z <= maxZ && !offRoadFar) return;
+
     if (z < minZ || z > maxZ) {
       z = ((z - minZ) % routeLength + routeLength) % routeLength + minZ;
     }
+
+    // Ensure recycled car spawns outside the player's visible corridor (in the far fog ahead or well behind)
+    const spawnAhead = playerZ - z;
+    if (spawnAhead > -95 && spawnAhead < 245) {
+      const candidateAhead = playerZ - (255 + (index % 5) * 28);
+      const candidateBehind = playerZ + (115 + (index % 4) * 25);
+      z = candidateAhead >= minZ + 15 ? candidateAhead : Math.min(maxZ - 10, candidateBehind);
+    }
+
     const inFork = forkSpread(z) > 0.2;
     const aiSide: -1 | 1 = index % 2 === 0 ? -1 : 1;
     const targetPoint = inFork ? forkBranchPoint(z, aiSide, car.lane * 0.45) : roadPoint(z, car.lane);
