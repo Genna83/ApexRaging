@@ -142,6 +142,18 @@ export default function App() {
   const lastSavedRecordRef = useRef<string>('');
   const runKeyRef = useRef<string>('');
   const prevStartedRef = useRef<boolean>(false);
+  const pendingSaveRef = useRef<Promise<unknown> | null>(null);
+  const leaderboardReqIdRef = useRef<number>(0);
+  const leaderboardViewRef = useRef({
+    show: false,
+    mode: 'evolution' as GameMode,
+    scope: 'world' as 'world' | 'mine',
+  });
+  leaderboardViewRef.current = {
+    show: showLeaderboard,
+    mode: leaderboardMode,
+    scope: leaderboardScope,
+  };
 
   useEffect(() => {
     const onBeforeInstall = (e: Event) => {
@@ -166,20 +178,31 @@ export default function App() {
     }
   };
 
-  const loadLeaderboard = async (mode: GameMode, scope: 'world' | 'mine' = leaderboardScope) => {
-    setLeaderboardLoading(true);
-    if (scope === 'mine') {
-      if (!user) {
-        setLeaderboard([]);
-        setLeaderboardLoading(false);
-        return;
-      }
-      const rows = await fetchMyTop5(user, mode);
-      setLeaderboard(rows);
-      setLeaderboardLoading(false);
-      return;
+  const loadLeaderboard = async (
+    mode: GameMode,
+    scope: 'world' | 'mine' = leaderboardViewRef.current.scope,
+    silent = false,
+  ) => {
+    const reqId = ++leaderboardReqIdRef.current;
+    if (!silent) {
+      setLeaderboardLoading(true);
     }
-    const rows = await fetchWorldTop20(mode);
+    if (pendingSaveRef.current) {
+      try {
+        await pendingSaveRef.current;
+      } catch {
+        // Ignore save errors and still load leaderboard
+      }
+    }
+    if (reqId !== leaderboardReqIdRef.current) return;
+
+    let rows: LeaderboardEntry[] = [];
+    if (scope === 'mine') {
+      rows = user ? await fetchMyTop5(user, mode) : [];
+    } else {
+      rows = await fetchWorldTop20(mode);
+    }
+    if (reqId !== leaderboardReqIdRef.current) return;
     setLeaderboard(rows);
     setLeaderboardLoading(false);
   };
@@ -285,7 +308,7 @@ export default function App() {
     if (lastSavedRecordRef.current === sig) return;
     lastSavedRecordRef.current = sig;
 
-    saveRunRecord({
+    const savePromise = saveRunRecord({
       user,
       runKey: runKeyRef.current,
       gameMode: hud.gameMode,
@@ -296,9 +319,16 @@ export default function App() {
       completed: hud.finished,
       biomeName: hud.levelName || 'BOSCO',
       carName: hud.carName,
-    }).then((res) => {
-      if (res.saved && showLeaderboard && leaderboardMode === hud.gameMode) {
-        loadLeaderboard(hud.gameMode, leaderboardScope);
+    });
+    pendingSaveRef.current = savePromise;
+
+    savePromise.then((res) => {
+      if (pendingSaveRef.current === savePromise) {
+        pendingSaveRef.current = null;
+      }
+      const view = leaderboardViewRef.current;
+      if (res.saved && view.show && view.mode === hud.gameMode) {
+        loadLeaderboard(hud.gameMode, view.scope, true);
       }
     });
   }, [
@@ -314,9 +344,6 @@ export default function App() {
     hud.gameMode,
     hud.carName,
     hud.time,
-    showLeaderboard,
-    leaderboardMode,
-    leaderboardScope,
   ]);
 
   const handleGoogleSignIn = async () => {
