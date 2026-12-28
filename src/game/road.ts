@@ -481,6 +481,7 @@ export function createTerrainStrip(
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.receiveShadow = true;
+  if (!opaque) mesh.renderOrder = -1;
   return mesh;
 }
 

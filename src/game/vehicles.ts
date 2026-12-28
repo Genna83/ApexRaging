@@ -685,6 +685,7 @@ export function createDetailedCar(color: number, ai = false, raceNumber = 7, mod
       beam.position.set(bx, bodyY + 0.24, frontZ - 0.15);
       beam.rotation.x = 0.01;
       beam.rotation.y = side * -0.04;
+      beam.renderOrder = 2;
       beam.userData.noMerge = true;
       exterior.add(beam);
     }

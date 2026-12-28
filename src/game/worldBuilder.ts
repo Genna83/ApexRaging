@@ -627,17 +627,17 @@ export function buildTransitionZone(fromTheme: LevelTheme, toTheme: LevelTheme) 
       TRANSITION_ZONE_END,
     ),
   );
-  zone.add(
-    createStraightRoadRibbon(
-      ROAD_HALF_WIDTH * 2,
-      0.014,
-      toRoadBlend,
-      TRANSITION_ZONE_START,
-      TRANSITION_ZONE_END,
-      0,
-      1,
-    ),
+  const toRoadMesh = createStraightRoadRibbon(
+    ROAD_HALF_WIDTH * 2,
+    0.014,
+    toRoadBlend,
+    TRANSITION_ZONE_START,
+    TRANSITION_ZONE_END,
+    0,
+    1,
   );
+  toRoadMesh.renderOrder = -1;
+  zone.add(toRoadMesh);
 
   let zoneSeed = 7;
   const zoneRandom = () => {
