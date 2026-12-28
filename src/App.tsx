@@ -12,10 +12,12 @@ import {
   VirtualControl,
 } from './game';
 import {
+  BADGE_DEFS,
   fetchMyTop5,
   fetchProfilePreferences,
   fetchWorldTop20,
   formatRecordMs,
+  getDailyChallenge,
   getGoogleAvatarUrl,
   getGoogleDisplayName,
   type LeaderboardEntry,
@@ -25,6 +27,17 @@ import {
   supabase,
   upsertProfilePreferences,
 } from './lib/supabase';
+
+const LIVERY_COLORS: { label: string; hex: string | null }[] = [
+  { label: 'Default', hex: null },
+  { label: 'Rosso Corsa', hex: '#e84a3c' },
+  { label: 'Arancio Neon', hex: '#ff5a36' },
+  { label: 'Giallo Oro', hex: '#f2c14e' },
+  { label: 'Verde Smeraldo', hex: '#2ecc71' },
+  { label: 'Blu Elettrico', hex: '#2878d0' },
+  { label: 'Viola Cyber', hex: '#8e44ad' },
+  { label: 'Nero Stealth', hex: '#1f262d' },
+];
 
 const parseTimeMs = (formatted: string | null | undefined): number | null => {
   if (!formatted) return null;
@@ -68,6 +81,8 @@ const initialHud: HudState = {
   powerUpRemaining: 0,
   missileAmmo: 0,
   slipstream: false,
+  missileHits: 0,
+  nearMissCount: 0,
   gameOver: false,
   finished: false,
   notice: '',
@@ -129,6 +144,10 @@ export default function App() {
   const [selectedLevel, setSelectedLevel] = useState<number>(0);
   const [selectedCar, setSelectedCar] = useState<number>(0);
   const [selectedMusic, setSelectedMusic] = useState<MusicTrackId>('synthwave');
+  const [selectedColor, setSelectedColor] = useState<string | null>(null);
+  const [selectedNumber, setSelectedNumber] = useState<string>('07');
+  const [unlockedBadges, setUnlockedBadges] = useState<string[]>([]);
+  const [badgeToast, setBadgeToast] = useState<string>('');
   const [menuRow, setMenuRow] = useState<MenuRow>('mode');
   const [showHelp, setShowHelp] = useState<boolean>(false);
   const [biomeToastVisible, setBiomeToastVisible] = useState<boolean>(false);
@@ -235,6 +254,9 @@ export default function App() {
         setSelectedCar(prefs.preferred_car);
         setSelectedLevel(prefs.preferred_level);
         setSelectedMusic(prefs.preferred_music);
+        setSelectedColor(prefs.preferred_color ?? null);
+        setSelectedNumber(prefs.preferred_number || '07');
+        setUnlockedBadges(Array.isArray(prefs.unlocked_badges) ? prefs.unlocked_badges : []);
         gameRef.current?.setMusicTrack(prefs.preferred_music);
       } else {
         await upsertProfilePreferences(nextUser, {
@@ -243,6 +265,9 @@ export default function App() {
           preferred_car: menuStateRef.current.selectedCar,
           preferred_level: menuStateRef.current.selectedLevel,
           preferred_music: menuStateRef.current.selectedMusic,
+          preferred_color: null,
+          preferred_number: '07',
+          unlocked_badges: [],
         });
       }
       prefsHydratedRef.current = true;
@@ -262,6 +287,13 @@ export default function App() {
     };
   }, []);
 
+  // Sync car livery color and race number live with 3D preview & gameplay
+  useEffect(() => {
+    const colorNum = selectedColor ? parseInt(selectedColor.replace('#', ''), 16) : null;
+    const raceNum = Math.max(1, Math.min(99, parseInt(selectedNumber, 10) || 7));
+    gameRef.current?.setPlayerCustomization(Number.isFinite(colorNum) ? colorNum : null, raceNum);
+  }, [selectedColor, selectedNumber]);
+
   // Persist user preferences to Supabase whenever changed while signed in
   useEffect(() => {
     if (!user || !prefsHydratedRef.current) return;
@@ -272,10 +304,35 @@ export default function App() {
         preferred_level: selectedLevel,
         preferred_music: selectedMusic,
         sound_enabled: hud.sound,
+        preferred_color: selectedColor,
+        preferred_number: selectedNumber,
+        unlocked_badges: unlockedBadges,
       });
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [user, selectedMode, selectedCar, selectedLevel, selectedMusic, hud.sound]);
+  }, [user, selectedMode, selectedCar, selectedLevel, selectedMusic, hud.sound, selectedColor, selectedNumber, unlockedBadges]);
+
+  // Unlock gameplay achievement badges in real time
+  useEffect(() => {
+    if (!hud.started) return;
+    const earned: string[] = [];
+    if (hud.missileHits >= 1) earned.push('first_missile');
+    if (hud.nearMissCount >= 3) earned.push('near_miss_3');
+    if (hud.speed >= 300) earned.push('speed_300');
+    if (hud.level >= 2) earned.push('sphinx_visitor');
+    if (hud.level >= 8) earned.push('mars_lander');
+    if (hud.finished && hud.gameMode === 'evolution') earned.push('f1_winner');
+
+    const newOnes = earned.filter((id) => !unlockedBadges.includes(id));
+    if (newOnes.length === 0) return;
+    const next = [...unlockedBadges, ...newOnes];
+    setUnlockedBadges(next);
+    const firstBadge = BADGE_DEFS.find((b) => b.id === newOnes[0]);
+    if (firstBadge) {
+      setBadgeToast(`${firstBadge.icon} MEDAGLIA: ${firstBadge.title}`);
+      window.setTimeout(() => setBadgeToast(''), 3200);
+    }
+  }, [hud.started, hud.missileHits, hud.nearMissCount, hud.speed, hud.level, hud.finished, hud.gameMode, unlockedBadges]);
 
   // Track each distinct race run with a unique runKey
   useEffect(() => {
@@ -575,11 +632,32 @@ export default function App() {
   };
 
   const startRace = () => {
+    const colorNum = selectedColor ? parseInt(selectedColor.replace('#', ''), 16) : null;
+    const raceNum = Math.max(1, Math.min(99, parseInt(selectedNumber, 10) || 7));
     gameRef.current?.startGame({
       gameMode: selectedMode,
       startLevel: selectedMode === 'evolution' ? 0 : selectedLevel,
       startCar: selectedMode === 'evolution' ? 0 : selectedCar,
       musicTrack: selectedMusic,
+      carColor: Number.isFinite(colorNum) ? colorNum : null,
+      carNumber: raceNum,
+    });
+  };
+
+  const dailyChallenge = getDailyChallenge();
+  const startDailyChallenge = () => {
+    const colorNum = selectedColor ? parseInt(selectedColor.replace('#', ''), 16) : null;
+    const raceNum = Math.max(1, Math.min(99, parseInt(selectedNumber, 10) || 7));
+    setSelectedMode('time_attack');
+    setSelectedLevel(dailyChallenge.levelIndex);
+    setSelectedCar(dailyChallenge.carIndex);
+    gameRef.current?.startGame({
+      gameMode: 'time_attack',
+      startLevel: dailyChallenge.levelIndex,
+      startCar: dailyChallenge.carIndex,
+      musicTrack: selectedMusic,
+      carColor: Number.isFinite(colorNum) ? colorNum : null,
+      carNumber: raceNum,
     });
   };
 
@@ -791,6 +869,57 @@ export default function App() {
               </div>
             </div>
 
+            <div className="custom-livery-bar">
+              <div className="livery-swatches">
+                <span>LIVREA</span>
+                {LIVERY_COLORS.map((c) => (
+                  <button
+                    key={c.label}
+                    type="button"
+                    title={c.label}
+                    className={`swatch-btn ${selectedColor === c.hex ? 'selected' : ''}`}
+                    style={{
+                      background: c.hex ?? 'linear-gradient(135deg, #e84a3c 50%, #2878d0 50%)',
+                    }}
+                    onClick={() => setSelectedColor(c.hex)}
+                  />
+                ))}
+              </div>
+              <label className="number-picker">
+                <span>N°</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={99}
+                  value={selectedNumber}
+                  onChange={(e) => setSelectedNumber(e.target.value.slice(0, 2))}
+                />
+              </label>
+            </div>
+
+            <div className="daily-row">
+              <button type="button" className="daily-challenge-btn" onClick={startDailyChallenge}>
+                <span>🔥 SFIDA DEL GIORNO ({dailyChallenge.dateLabel})</span>
+                <small>
+                  {LEVEL_NAMES[dailyChallenge.levelIndex]} · {CAR_NAMES[dailyChallenge.carIndex]}
+                </small>
+              </button>
+              <div className="badges-strip" title="Medaglie sbloccate">
+                {BADGE_DEFS.map((b) => {
+                  const unlocked = unlockedBadges.includes(b.id);
+                  return (
+                    <span
+                      key={b.id}
+                      className={`badge-chip ${unlocked ? 'unlocked' : ''}`}
+                      title={`${b.title}: ${b.desc}`}
+                    >
+                      {b.icon}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="start-actions">
               <button
                 type="button"
@@ -966,6 +1095,7 @@ export default function App() {
 
           <div className={`collision-message ${hud.collision ? 'visible' : ''}`}>COLLISIONE!</div>
           {hud.notice && <div className="game-notice hud" role="status">{hud.notice}</div>}
+          {badgeToast && <div className="badge-toast hud" role="status">{badgeToast}</div>}
 
           {(hud.activePowerUp || hud.missileAmmo > 0 || hud.slipstream) && (
             <div className="powerup-hud hud">

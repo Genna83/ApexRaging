@@ -19,6 +19,8 @@ export interface StartOptions {
   startLevel: number;
   startCar: number;
   musicTrack?: MusicTrackId;
+  carColor?: number | null;
+  carNumber?: number;
 }
 
 export interface MinimapState {
@@ -67,6 +69,8 @@ export interface HudState {
   powerUpRemaining: number;
   missileAmmo: number;
   slipstream: boolean;
+  missileHits: number;
+  nearMissCount: number;
   gameOver: boolean;
   finished: boolean;
   notice: string;

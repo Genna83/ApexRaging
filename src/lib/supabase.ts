@@ -20,6 +20,41 @@ export interface UserPreferences {
   preferred_level: number;
   preferred_music: MusicTrackId;
   sound_enabled: boolean;
+  preferred_color: string | null;
+  preferred_number: string;
+  unlocked_badges: string[];
+}
+
+export interface BadgeDef {
+  id: string;
+  icon: string;
+  title: string;
+  desc: string;
+}
+
+export const BADGE_DEFS: BadgeDef[] = [
+  { id: 'first_missile', icon: '🚀', title: 'Cecchino', desc: 'Colpisci un’auto con un missile' },
+  { id: 'near_miss_3', icon: '⚡', title: 'Pelo nell’Uovo', desc: '3 sfioramenti in una sola gara' },
+  { id: 'speed_300', icon: '💨', title: 'Oltre 300 km/h', desc: 'Supera i 300 km/h in pista' },
+  { id: 'sphinx_visitor', icon: '🐪', title: 'Re della Sfinge', desc: 'Raggiungi il Deserto' },
+  { id: 'mars_lander', icon: '🪐', title: 'Pioniere Marziano', desc: 'Raggiungi Marte' },
+  { id: 'f1_winner', icon: '🏆', title: 'Campione F1', desc: 'Completa Sfida Evoluzione' },
+];
+
+export function getDailyChallenge() {
+  const now = new Date();
+  const key = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  }
+  const levelIndex = hash % 8;
+  const carIndex = Math.floor(hash / 8) % 6;
+  return {
+    dateLabel: `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}`,
+    levelIndex,
+    carIndex,
+  };
 }
 
 export interface LeaderboardEntry {
@@ -72,7 +107,7 @@ export async function signOutUser() {
 export async function fetchProfilePreferences(userId: string): Promise<UserPreferences | null> {
   const { data, error } = await supabase
     .from('profiles')
-    .select('display_name, avatar_url, preferred_mode, preferred_car, preferred_level, preferred_music, sound_enabled')
+    .select('display_name, avatar_url, preferred_mode, preferred_car, preferred_level, preferred_music, sound_enabled, preferred_color, preferred_number, unlocked_badges')
     .eq('id', userId)
     .maybeSingle();
 

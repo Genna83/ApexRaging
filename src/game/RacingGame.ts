@@ -131,6 +131,10 @@ export class RacingGame {
   private ghostPowerTimer = 0;
   private ghostVisualApplied = false;
   private missileAmmo = 0;
+  private missileHits = 0;
+  private nearMissCount = 0;
+  private customCarColor: number | null = null;
+  private customCarNumber = 7;
   private activeMissiles: {
     mesh: THREE.Group;
     heading: number;
@@ -363,6 +367,30 @@ export class RacingGame {
       this.noticeTimer = 1.8;
     }
     this.emitHud(true);
+  }
+
+  setPlayerCustomization(color: number | null, raceNumber: number) {
+    this.customCarColor = color;
+    this.customCarNumber = clamp(Math.round(raceNumber), 1, 99);
+    if (!this.started && this.player) {
+      const pos = this.player.group.position.clone();
+      const heading = this.player.heading;
+      const oldCar = this.player;
+      this.scene.remove(oldCar.group);
+      disposeCar(oldCar);
+      const modelIdx = this.carModelIndex;
+      this.player = createDetailedCar(
+        this.customCarColor ?? CAR_MODELS[modelIdx].color,
+        false,
+        this.customCarNumber,
+        modelIdx,
+      );
+      this.player.group.position.copy(pos);
+      this.player.heading = heading;
+      this.player.group.rotation.y = heading;
+      this.scene.add(this.player.group);
+      this.applyBiomeLighting(LEVELS[this.levelIndex]);
+    }
   }
 
   cycleMusicTrack() {
@@ -1109,7 +1137,12 @@ export class RacingGame {
     const heading = oldCar.heading;
     const speed = oldCar.speed;
     const cockpitVisible = this.mode === 'cockpit';
-    const nextCar = createDetailedCar(CAR_MODELS[modelIndex].color, false, 7, modelIndex);
+    const nextCar = createDetailedCar(
+      this.customCarColor ?? CAR_MODELS[modelIndex].color,
+      false,
+      this.customCarNumber,
+      modelIndex,
+    );
     nextCar.group.position.copy(position);
     nextCar.heading = heading;
     nextCar.speed = speed;
@@ -1365,6 +1398,8 @@ export class RacingGame {
     this.turboTimer = 0;
     this.ghostPowerTimer = 0;
     this.missileAmmo = 0;
+    this.missileHits = 0;
+    this.nearMissCount = 0;
     this.setPlayerGhostVisual(false);
     this.clearCombatEntities();
     this.resetCamera(this.mode === 'cockpit' ? 'chase' : this.mode);
@@ -1429,7 +1464,12 @@ export class RacingGame {
     const oldCar = this.player;
     this.scene.remove(oldCar.group);
     disposeCar(oldCar);
-    this.player = createDetailedCar(CAR_MODELS[initialCar].color, false, 7, initialCar);
+    this.player = createDetailedCar(
+      this.customCarColor ?? CAR_MODELS[initialCar].color,
+      false,
+      this.customCarNumber,
+      initialCar,
+    );
     this.resetCockpitLook();
     this.player.group.position.copy(roadPoint(720));
     this.player.heading = roadHeading(720);
@@ -1452,6 +1492,8 @@ export class RacingGame {
     this.turboTimer = 0;
     this.ghostPowerTimer = 0;
     this.missileAmmo = 0;
+    this.missileHits = 0;
+    this.nearMissCount = 0;
     this.setPlayerGhostVisual(false);
     this.clearCombatEntities();
     this.lastThrottleActive = false;
@@ -2286,6 +2328,7 @@ export class RacingGame {
         car.nearMissCooldown <= 0
       ) {
         car.nearMissCooldown = 2.6;
+        this.nearMissCount += 1;
         if (this.gameMode === 'evolution') this.timeRemaining += 1;
         this.boostCharge = clamp(this.boostCharge + (isSportCar ? 35 : 22), 0, 100);
         this.notice = this.gameMode === 'evolution' ? '⚡ SFIORAMENTO · +1s & +BOOST!' : '⚡ SFIORAMENTO · +BOOST!';
@@ -2783,6 +2826,8 @@ export class RacingGame {
       powerUpRemaining: Math.max(this.turboTimer, this.ghostPowerTimer),
       missileAmmo: this.missileAmmo,
       slipstream: this.slipstreamActive,
+      missileHits: this.missileHits,
+      nearMissCount: this.nearMissCount,
       gameOver: this.gameOver,
       finished: this.finished,
       notice: this.notice,
@@ -3114,6 +3159,7 @@ export class RacingGame {
         hitCar.spinTimer = 1.65;
         hitCar.spinDirection = Math.random() > 0.5 ? 1 : -1;
         hitCar.speed *= 0.4;
+        this.missileHits += 1;
         if (this.gameMode === 'evolution') this.timeRemaining += 2;
         this.notice = this.gameMode === 'evolution' ? '💥 AUTO DISTRUTTA! +2s' : '💥 AUTO DISTRUTTA!';
         this.noticeTimer = 1.5;
