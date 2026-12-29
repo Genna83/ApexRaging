@@ -814,12 +814,19 @@ export default function App() {
         return;
       }
 
+      // Vertical row groups (spatial 2D navigation: Left/Right moves between side-by-side controls!)
       const rows: MenuRow[] =
         st.selectedMode === 'evolution'
           ? ['mode', 'music', 'livery', 'start']
           : st.selectedMode === 'race'
-            ? ['mode', 'car', 'level', 'gpFormat', 'gpLaps', 'gpDiff', 'music', 'livery', 'start']
-            : ['mode', 'car', 'level', 'music', 'livery', 'start'];
+            ? ['mode', 'car', 'gpFormat', 'gpLaps', 'music', 'livery', 'start']
+            : ['mode', 'car', 'music', 'livery', 'start'];
+
+      const rowGroupOf = (r: MenuRow): MenuRow => {
+        if (r === 'level') return 'car';
+        if (r === 'gpDiff') return 'gpLaps';
+        return r;
+      };
 
       const axisX = pad.axes[0] ?? 0;
       const axisY = pad.axes[1] ?? 0;
@@ -830,31 +837,27 @@ export default function App() {
 
       if (now - lastNavTime > 175) {
         if (up || down) {
-          const curIdx = rows.includes(st.menuRow) ? rows.indexOf(st.menuRow) : 0;
+          const curGroup = rowGroupOf(st.menuRow);
+          const curIdx = rows.includes(curGroup) ? rows.indexOf(curGroup) : 0;
           const nextIdx = (curIdx + (down ? 1 : -1) + rows.length) % rows.length;
-          setMenuRow(rows[nextIdx]);
+          let targetRow = rows[nextIdx];
+          if (targetRow === 'car' && st.menuRow === 'gpDiff') targetRow = 'level';
+          if (targetRow === 'gpLaps' && st.menuRow === 'level') targetRow = 'gpDiff';
+          setMenuRow(targetRow);
           lastNavTime = now;
         } else if (left || right) {
           const dir = right ? 1 : -1;
           if (st.menuRow === 'mode') {
             const idx = gameModes.findIndex((m) => m.id === st.selectedMode);
             setSelectedMode(gameModes[(idx + dir + gameModes.length) % gameModes.length].id);
-          } else if (st.menuRow === 'car') {
-            setSelectedCar((st.selectedCar + dir + CAR_NAMES.length) % CAR_NAMES.length);
-          } else if (st.menuRow === 'level') {
-            setSelectedLevel((st.selectedLevel + dir + LEVEL_NAMES.length) % LEVEL_NAMES.length);
+          } else if (st.menuRow === 'car' || st.menuRow === 'level') {
+            setMenuRow(st.menuRow === 'car' ? 'level' : 'car');
+          } else if (st.menuRow === 'gpLaps' || st.menuRow === 'gpDiff') {
+            setMenuRow(st.menuRow === 'gpLaps' ? 'gpDiff' : 'gpLaps');
           } else if (st.menuRow === 'gpFormat') {
             const formats: ('single' | 'cup4' | 'champ8')[] = ['single', 'cup4', 'champ8'];
             const idx = formats.indexOf(st.raceFormat);
             setRaceFormat(formats[(idx + dir + formats.length) % formats.length]);
-          } else if (st.menuRow === 'gpLaps') {
-            const lapsList = [3, 5, 10];
-            const idx = lapsList.indexOf(st.raceLaps);
-            setRaceLaps(lapsList[(idx + dir + lapsList.length) % lapsList.length]);
-          } else if (st.menuRow === 'gpDiff') {
-            const diffs: RaceDifficulty[] = ['easy', 'normal', 'pro'];
-            const idx = diffs.indexOf(st.raceDifficulty);
-            setRaceDifficulty(diffs[(idx + dir + diffs.length) % diffs.length]);
           } else if (st.menuRow === 'music') {
             const idx = MUSIC_TRACKS.findIndex((t) => t.id === st.selectedMusic);
             const nextTrack = MUSIC_TRACKS[(idx + dir + MUSIC_TRACKS.length) % MUSIC_TRACKS.length].id;
@@ -873,8 +876,32 @@ export default function App() {
         // Y -> quick cycle music in menu
         gameRef.current?.cycleMusicTrack();
       }
-      if (justPressed(0) || justPressed(9)) {
-        // A or Start -> Launch race with full mode & championship settings
+      if (justPressed(0)) {
+        // A -> cycle value on focused control, or start race when on Start / Mode
+        if (st.menuRow === 'car') {
+          setSelectedCar((st.selectedCar + 1) % CAR_NAMES.length);
+        } else if (st.menuRow === 'level') {
+          setSelectedLevel((st.selectedLevel + 1) % LEVEL_NAMES.length);
+        } else if (st.menuRow === 'gpFormat') {
+          const formats: ('single' | 'cup4' | 'champ8')[] = ['single', 'cup4', 'champ8'];
+          setRaceFormat(formats[(formats.indexOf(st.raceFormat) + 1) % formats.length]);
+        } else if (st.menuRow === 'gpLaps') {
+          const lapsList = [3, 5, 10];
+          setRaceLaps(lapsList[(lapsList.indexOf(st.raceLaps) + 1) % lapsList.length]);
+        } else if (st.menuRow === 'gpDiff') {
+          const diffs: RaceDifficulty[] = ['easy', 'normal', 'pro'];
+          setRaceDifficulty(diffs[(diffs.indexOf(st.raceDifficulty) + 1) % diffs.length]);
+        } else if (st.menuRow === 'music') {
+          gameRef.current?.cycleMusicTrack();
+        } else if (st.menuRow === 'livery') {
+          const idx = LIVERY_COLORS.findIndex((c) => c.hex === st.selectedColor);
+          setSelectedColor(LIVERY_COLORS[((idx >= 0 ? idx : 0) + 1) % LIVERY_COLORS.length].hex);
+        } else {
+          startRaceRef.current();
+        }
+      }
+      if (justPressed(9)) {
+        // Start -> always launch race immediately
         startRaceRef.current();
       }
 
@@ -1417,7 +1444,7 @@ export default function App() {
               )}
               <small>
                 {hud.gamepadConnected
-                  ? 'Controller: LB/RB cambia tab · D-Pad/Stick sposta e regola · A/Start avvia · Y musica'
+                  ? 'Controller: LB/RB tab · D-Pad/Stick sposta · A cambia/conferma · Start avvia'
                   : 'Tastiera · Gamepad (navigazione + camera) · Touch supportati'}
               </small>
             </div>
