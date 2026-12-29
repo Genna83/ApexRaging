@@ -22,6 +22,8 @@ const roadRoughnessCache = new Map<string, THREE.Texture>();
 const roadBumpCache = new Map<string, THREE.Texture>();
 const stoneTextureCache = new Map<string, THREE.Texture>();
 const levelTerrainTextureCache = new Map<string, THREE.Texture>();
+const pbrTextureCache = new Map<string, THREE.Texture>();
+const pbrLoader = new THREE.TextureLoader();
 
 let maxTextureAnisotropy = 8;
 const IS_MOBILE_TEX =
@@ -30,6 +32,66 @@ const HD_TEX_SIZE = IS_MOBILE_TEX ? 512 : 1024;
 
 export function setMaxTextureAnisotropy(maxAniso: number) {
   maxTextureAnisotropy = Math.max(4, Math.min(16, Math.round(maxAniso || 8)));
+}
+
+function loadPbrTexture(path: string, repeatX: number, repeatY: number, isColor: boolean): THREE.Texture {
+  const key = `${path}|${repeatX}|${repeatY}|${isColor ? 1 : 0}`;
+  let cached = pbrTextureCache.get(key);
+  if (!cached) {
+    cached = markSharedTexture(pbrLoader.load(path));
+    cached.wrapS = cached.wrapT = THREE.RepeatWrapping;
+    cached.repeat.set(repeatX, repeatY);
+    cached.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    cached.anisotropy = maxTextureAnisotropy;
+    cached.generateMipmaps = true;
+    cached.minFilter = THREE.LinearMipmapLinearFilter;
+    cached.magFilter = THREE.LinearFilter;
+    pbrTextureCache.set(key, cached);
+  }
+  return cached;
+}
+
+export function getPbrTerrainSet(detail: string) {
+  const family =
+    detail === 'forest' || detail === 'amazon'
+      ? 'grass'
+      : detail === 'desert'
+        ? 'sand'
+        : detail === 'ice'
+          ? 'snow'
+          : 'rock';
+  return {
+    map: loadPbrTexture(`/textures/pbr/${family}_diff.webp`, 34, 34, true),
+    normalMap: loadPbrTexture(`/textures/pbr/${family}_norm.webp`, 34, 34, false),
+    roughnessMap: loadPbrTexture(`/textures/pbr/${family}_rough.webp`, 34, 34, false),
+  };
+}
+
+export function getPbrRoadSet(detail: string) {
+  const family =
+    detail === 'desert'
+      ? 'sand'
+      : detail === 'ice'
+        ? 'snow'
+        : detail === 'mars'
+          ? 'rock'
+          : 'asphalt';
+  const tintHex =
+    detail === 'desert'
+      ? 0xc49c6e
+      : detail === 'ice'
+        ? 0xb8dae8
+        : detail === 'mars'
+          ? 0xa45642
+          : detail === 'amazon'
+            ? 0xd6cfc5
+            : 0xffffff;
+  return {
+    map: loadPbrTexture(`/textures/pbr/${family}_diff.webp`, 2, 64, true),
+    normalMap: loadPbrTexture(`/textures/pbr/${family}_norm.webp`, 2, 64, false),
+    roughnessMap: loadPbrTexture(`/textures/pbr/${family}_rough.webp`, 2, 64, false),
+    tintHex,
+  };
 }
 
 export function markSharedTexture(texture: THREE.Texture) {

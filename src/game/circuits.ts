@@ -20,11 +20,8 @@ import {
   setActiveRoadLevelIndex,
 } from './road';
 import {
-  getLevelTerrainTexture,
-  getRoadBumpTexture,
-  getRoadRoughnessTexture,
-  getRoadTexture,
-  getTerrainTexture,
+  getPbrRoadSet,
+  getPbrTerrainSet,
   makeTextSprite,
 } from './textures';
 import {
@@ -642,12 +639,8 @@ export function buildCircuitWorld(levelIndex: number, targetEnvironment: THREE.G
   setActiveRoadLevelIndex(circuit.levelIndex);
   setActiveRoadCircuit(createCircuitRoadBridge(circuit));
 
-  const terrainTexture =
-    theme.detail === 'forest'
-      ? getTerrainTexture()
-      : getLevelTerrainTexture(theme.ground, theme.detail);
-  const roadTexture = getRoadTexture(theme.road);
-  const roadRoughnessTex = getRoadRoughnessTexture(theme.detail);
+  const pbrTerrain = getPbrTerrainSet(theme.detail);
+  const pbrRoad = getPbrRoadSet(theme.detail);
 
   // Wide high-detail terrain mesh matching worldBuilder.ts vertex tints & roughness
   const groundSize = 1100;
@@ -667,11 +660,12 @@ export function buildCircuitWorld(levelIndex: number, targetEnvironment: THREE.G
   const ground = new THREE.Mesh(
     groundGeom,
     new THREE.MeshStandardMaterial({
-      map: terrainTexture,
-      bumpMap: terrainTexture,
-      bumpScale: isIceTerrain ? 0.38 : theme.detail === 'mars' || theme.detail === 'desert' ? 0.52 : 0.4,
-      roughness: isIceTerrain ? 0.66 : isCityTerrain ? 0.74 : 0.96,
-      metalness: isIceTerrain ? 0.05 : isCityTerrain ? 0.1 : 0.02,
+      map: pbrTerrain.map,
+      normalMap: pbrTerrain.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: pbrTerrain.roughnessMap,
+      roughness: isIceTerrain ? 0.58 : isCityTerrain ? 0.78 : 0.94,
+      metalness: isIceTerrain ? 0.06 : isCityTerrain ? 0.08 : 0.02,
       vertexColors: true,
       flatShading: false,
     }),
@@ -683,13 +677,13 @@ export function buildCircuitWorld(levelIndex: number, targetEnvironment: THREE.G
   const isWetRoad = theme.detail === 'city' || theme.detail === 'amazon';
   const isIceRoad = theme.detail === 'ice';
   const roadMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: roadTexture,
-    bumpMap: isIceRoad ? roadTexture : getRoadBumpTexture(theme.detail),
-    bumpScale: isIceRoad ? 0.08 : 0.14,
-    roughnessMap: roadRoughnessTex,
-    roughness: isIceRoad ? 0.56 : isWetRoad ? 0.62 : 0.9,
-    metalness: isIceRoad ? 0.08 : isWetRoad ? 0.16 : 0.04,
+    color: pbrRoad.tintHex,
+    map: pbrRoad.map,
+    normalMap: pbrRoad.normalMap,
+    normalScale: new THREE.Vector2(isIceRoad ? 0.45 : 0.75, isIceRoad ? 0.45 : 0.75),
+    roughnessMap: pbrRoad.roughnessMap,
+    roughness: isIceRoad ? 0.52 : isWetRoad ? 0.62 : 0.88,
+    metalness: isIceRoad ? 0.08 : isWetRoad ? 0.14 : 0.04,
     side: THREE.DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: -1,
@@ -754,7 +748,6 @@ export function buildCircuitWorld(levelIndex: number, targetEnvironment: THREE.G
   }
 
   const startPos = circuit.samples[0].pos;
-  addCircuitRoadsideTufts(circuit, theme, targetEnvironment, random);
   buildEnvironmentColliders(
     targetEnvironment,
     (x, z) => {
@@ -765,53 +758,4 @@ export function buildCircuitWorld(levelIndex: number, targetEnvironment: THREE.G
     [{ x: startPos.x, z: startPos.z, radius: 7 }],
   );
   return circuit;
-}
-
-/** Single-draw-call InstancedMesh of 3D grass/scrub tufts along circuit verges for depth & speed cues. */
-function addCircuitRoadsideTufts(
-  circuit: CircuitData,
-  theme: LevelTheme,
-  target: THREE.Group,
-  random: () => number,
-) {
-  if (theme.detail === 'city' || theme.detail === 'ice' || theme.detail === 'moon') return;
-  const tuftColor =
-    theme.detail === 'forest'
-      ? 0x4b7d35
-      : theme.detail === 'amazon'
-        ? 0x2d6838
-        : theme.detail === 'mountain'
-          ? 0x5c7344
-          : theme.detail === 'desert'
-            ? 0xa4884c
-            : 0x8d452c;
-  const tuftCount = 850;
-  const tuftGeo = new THREE.ConeGeometry(0.32, 0.72, 4);
-  tuftGeo.translate(0, 0.34, 0);
-  const tuftMat = new THREE.MeshStandardMaterial({
-    color: tuftColor,
-    roughness: 0.92,
-    metalness: 0.02,
-  });
-  const mesh = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
-  mesh.receiveShadow = true;
-  mesh.userData.noCollision = true;
-
-  const dummy = new THREE.Object3D();
-  for (let i = 0; i < tuftCount; i += 1) {
-    const s = random() * circuit.totalLength;
-    const side = i % 2 === 0 ? 1 : -1;
-    const lat = side * (circuit.halfWidth + 2.2 + random() * 19);
-    const pt = circuitPointAt(circuit, s, lat);
-    const groundY = circuitTerrainHeight(circuit, pt.pos.x, pt.pos.z);
-    const scaleXZ = 0.65 + random() * 0.95;
-    const scaleY = 0.6 + random() * 1.05;
-    dummy.position.set(pt.pos.x, groundY - 0.05, pt.pos.z);
-    dummy.rotation.set((random() - 0.5) * 0.25, random() * Math.PI * 2, (random() - 0.5) * 0.25);
-    dummy.scale.set(scaleXZ, scaleY, scaleXZ);
-    dummy.updateMatrix();
-    mesh.setMatrixAt(i, dummy.matrix);
-  }
-  mesh.instanceMatrix.needsUpdate = true;
-  target.add(mesh);
 }

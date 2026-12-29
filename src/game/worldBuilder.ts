@@ -44,6 +44,8 @@ import {
 import {
   cloneTextureWithRepeat,
   getLevelTerrainTexture,
+  getPbrRoadSet,
+  getPbrTerrainSet,
   getRoadRoughnessTexture,
   getRoadTexture,
   getTerrainTexture,
@@ -301,12 +303,8 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
   try {
     const theme = LEVELS[getActiveRoadLevelIndex()];
 
-    const terrainTexture =
-      theme.detail === 'forest'
-        ? getTerrainTexture()
-        : getLevelTerrainTexture(theme.ground, theme.detail);
-    const roadTexture = getRoadTexture(theme.road);
-    const roadRoughnessTex = getRoadRoughnessTexture(theme.detail);
+    const pbrTerrain = getPbrTerrainSet(theme.detail);
+    const pbrRoad = getPbrRoadSet(theme.detail);
 
     const groundWidth = 760;
     const groundLength = ROAD_VISUAL_START_Z - ROAD_VISUAL_END_Z;
@@ -328,11 +326,12 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
     const ground = new THREE.Mesh(
       groundGeometry,
       new THREE.MeshStandardMaterial({
-        map: terrainTexture,
-        bumpMap: terrainTexture,
-        bumpScale: isIceTerrain ? 0.38 : theme.detail === 'mars' || theme.detail === 'desert' ? 0.52 : 0.4,
-        roughness: isIceTerrain ? 0.66 : isCityTerrain ? 0.74 : 0.96,
-        metalness: isIceTerrain ? 0.05 : isCityTerrain ? 0.1 : 0.02,
+        map: pbrTerrain.map,
+        normalMap: pbrTerrain.normalMap,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughnessMap: pbrTerrain.roughnessMap,
+        roughness: isIceTerrain ? 0.58 : isCityTerrain ? 0.78 : 0.94,
+        metalness: isIceTerrain ? 0.06 : isCityTerrain ? 0.08 : 0.02,
         vertexColors: true,
         flatShading: false,
       }),
@@ -344,25 +343,26 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
     const isWetRoad = theme.detail === 'city' || theme.detail === 'amazon';
     const isIceRoad = theme.detail === 'ice';
     const roadMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: roadTexture,
-      bumpMap: roadTexture,
-      bumpScale: isIceRoad ? 0.08 : 0.12,
-      roughnessMap: roadRoughnessTex,
-      roughness: isIceRoad ? 0.56 : isWetRoad ? 0.62 : 0.9,
-      metalness: isIceRoad ? 0.08 : isWetRoad ? 0.16 : 0.04,
+      color: pbrRoad.tintHex,
+      map: pbrRoad.map,
+      normalMap: pbrRoad.normalMap,
+      normalScale: new THREE.Vector2(isIceRoad ? 0.45 : 0.75, isIceRoad ? 0.45 : 0.75),
+      roughnessMap: pbrRoad.roughnessMap,
+      roughness: isIceRoad ? 0.52 : isWetRoad ? 0.62 : 0.88,
+      metalness: isIceRoad ? 0.08 : isWetRoad ? 0.14 : 0.04,
       side: THREE.DoubleSide,
     });
-    const forkRoadTexture = cloneTextureWithRepeat(roadTexture, 2, 46);
-    const forkRoughnessTex = cloneTextureWithRepeat(roadRoughnessTex, 2, 46);
+    const forkRoadTexture = cloneTextureWithRepeat(pbrRoad.map, 2, 46);
+    const forkNormalTex = cloneTextureWithRepeat(pbrRoad.normalMap, 2, 46);
+    const forkRoughnessTex = cloneTextureWithRepeat(pbrRoad.roughnessMap, 2, 46);
     const forkRoadMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: pbrRoad.tintHex,
       map: forkRoadTexture,
-      bumpMap: forkRoadTexture,
-      bumpScale: isIceRoad ? 0.08 : 0.12,
+      normalMap: forkNormalTex,
+      normalScale: new THREE.Vector2(isIceRoad ? 0.45 : 0.75, isIceRoad ? 0.45 : 0.75),
       roughnessMap: forkRoughnessTex,
-      roughness: isIceRoad ? 0.56 : isWetRoad ? 0.62 : 0.9,
-      metalness: isIceRoad ? 0.08 : isWetRoad ? 0.16 : 0.04,
+      roughness: isIceRoad ? 0.52 : isWetRoad ? 0.62 : 0.88,
+      metalness: isIceRoad ? 0.08 : isWetRoad ? 0.14 : 0.04,
       side: THREE.DoubleSide,
     });
     const lineMaterial = new THREE.MeshStandardMaterial({
@@ -391,9 +391,9 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
 
     const islandMaterial = new THREE.MeshStandardMaterial({
       color: getTerrainBaseTintHex(theme.detail),
-      map: terrainTexture,
-      bumpMap: terrainTexture,
-      bumpScale: 0.35,
+      map: pbrTerrain.map,
+      normalMap: pbrTerrain.normalMap,
+      roughnessMap: pbrTerrain.roughnessMap,
       roughness: 0.92,
     });
     const islandMesh = createForkIslandMesh(islandMaterial);
