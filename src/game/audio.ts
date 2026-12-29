@@ -413,7 +413,7 @@ export class AudioEngine {
     trainHum.type = 'sawtooth';
     trainHum.frequency.value = 125;
     const trainHumGain = context.createGain();
-    trainHumGain.gain.value = 0.35;
+    trainHumGain.gain.value = 0.15;
     const trainChugGain = context.createGain();
     trainChugGain.gain.value = 0.68;
     const trainLfo = context.createOscillator();
@@ -505,10 +505,10 @@ export class AudioEngine {
     planeOsc.type = 'sawtooth';
     planeOsc.frequency.value = 175;
     const planeOscGain = context.createGain();
-    planeOscGain.gain.value = 0.25;
+    planeOscGain.gain.value = 0.08;
     const planeFilter = context.createBiquadFilter();
     planeFilter.type = 'bandpass';
-    planeFilter.frequency.value = 560;
+    planeFilter.frequency.value = 360;
     planeFilter.Q.value = 0.85;
     const planeProxGain = context.createGain();
     planeProxGain.gain.value = 0.0001;
@@ -723,24 +723,17 @@ export class AudioEngine {
     const metroLv = (levels.metro ?? 0) * damp;
     const planeLv = (levels.airplane ?? 0) * damp;
     const rocketLv = (levels.rocket ?? 0) * damp;
-    const animalLv = (levels.animal ?? 0) * damp;
 
-    this.trainProxGain?.gain.setTargetAtTime(Math.max(0.0001, trainLv * 0.44), now, 0.06);
-    this.pumpProxGain?.gain.setTargetAtTime(Math.max(0.0001, pumpLv * 0.36), now, 0.06);
-    this.metroProxGain?.gain.setTargetAtTime(Math.max(0.0001, metroLv * 0.4), now, 0.06);
-    this.planeProxGain?.gain.setTargetAtTime(Math.max(0.0001, planeLv * 0.42), now, 0.08);
-    this.rocketProxGain?.gain.setTargetAtTime(Math.max(0.0001, rocketLv * 0.46), now, 0.08);
+    this.trainProxGain?.gain.setTargetAtTime(Math.max(0.0001, trainLv * 0.11), now, 0.08);
+    this.pumpProxGain?.gain.setTargetAtTime(Math.max(0.0001, pumpLv * 0.14), now, 0.08);
+    this.metroProxGain?.gain.setTargetAtTime(Math.max(0.0001, metroLv * 0.15), now, 0.08);
+    this.planeProxGain?.gain.setTargetAtTime(Math.max(0.0001, planeLv * 0.12), now, 0.12);
+    this.rocketProxGain?.gain.setTargetAtTime(Math.max(0.0001, rocketLv * 0.18), now, 0.1);
 
     // Distant train horn when passing near the locomotive
-    if (trainLv > 0.25 && now >= this.nextTrainHornTime) {
-      this.nextTrainHornTime = now + 5 + Math.random() * 5;
-      this.playTrainHorn(context, now, trainLv * 0.22);
-    }
-
-    // Distance-scaled animal calls (cows/wolves/camels/penguins/macaws)
-    if (animalLv > 0.05 && now >= this.nextAnimalCallTime) {
-      this.nextAnimalCallTime = now + 1.8 + Math.random() * 2.2;
-      this.playAnimalCall(context, now, biomeDetail, animalLv * 0.32);
+    if (trainLv > 0.28 && now >= this.nextTrainHornTime) {
+      this.nextTrainHornTime = now + 6 + Math.random() * 5;
+      this.playTrainHorn(context, now, trainLv * 0.15);
     }
   }
 

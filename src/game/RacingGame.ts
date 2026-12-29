@@ -3822,10 +3822,10 @@ export class RacingGame {
         const dx = this.proximityTempVec.x - playerPos.x;
         const dy = this.proximityTempVec.y - playerPos.y;
         const dz = this.proximityTempVec.z - playerPos.z;
-        const dist = Math.hypot(dx, dy * 0.35, dz);
+        const dist = Math.hypot(dx, dy * 0.8, dz);
         if (dist >= anchor.maxDist) continue;
         const linear = 1 - dist / anchor.maxDist;
-        const intensity = Math.pow(linear, 1.3);
+        const intensity = linear * linear;
         const prev = levels[anchor.kind] ?? 0;
         if (intensity > prev) {
           levels[anchor.kind] = intensity;

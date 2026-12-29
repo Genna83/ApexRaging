@@ -1337,7 +1337,7 @@ export function addAirplane(
   markDynamic(g);
   target.add(g);
   getAnimState(target).planes.push({ group: g, baseX, baseY, startZ: 880, endZ: -420, speed, phase });
-  registerAmbientSound(target, { kind: 'airplane', object: g, maxDist: 280 });
+  registerAmbientSound(target, { kind: 'airplane', object: g, maxDist: 210 });
 }
 
 /** Orbiting Gold-Foil Space Satellite with blue solar wings & telemetry dish (Moon & Mars). */
