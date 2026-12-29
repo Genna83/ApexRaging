@@ -131,7 +131,7 @@ const gameModes: { id: GameMode; title: string; desc: string }[] = [
   {
     id: 'evolution',
     title: 'SFIDA EVOLUZIONE',
-    desc: 'Corsa a tempo su 8 biomi · ogni giro completo (8 paesaggi) evolve l’auto fino alla Formula 1.',
+    desc: 'Corsa a tempo su 8 biomi · ogni giro completo (8 paesaggi) evolve l’auto fino alla Monoposto GP.',
   },
   {
     id: 'race',
@@ -1140,7 +1140,7 @@ export default function App() {
               )}
             </div>
             <p className="start-subtitle">
-              Dalla Utilitaria alla Formula 1 attraverso 8 biomi terrestri e spaziali.
+              Dalla Utilitaria alla Monoposto GP attraverso 8 biomi terrestri e spaziali.
             </p>
 
             <div className="auth-bar">
@@ -1937,7 +1937,7 @@ export default function App() {
                   </div>
                   <div className="help-row">
                     <kbd>SHIFT</kbd>
-                    <span>boost / ERS (Cabrio · Sportiva · F1)</span>
+                    <span>boost / ERS (Cabrio · Sportiva · Monoposto GP)</span>
                   </div>
                   <div className="help-row">
                     <kbd>C</kbd><kbd>V</kbd>
@@ -2065,7 +2065,7 @@ export default function App() {
                       ? `COPPA · TAPPA ${(hud.championshipStage ?? 0) + 1}/${hud.championshipTotalStages} · ${hud.levelName}`
                       : `GRAN PREMIO · ${hud.levelName}`
                     : hud.finished
-                      ? 'FORMULA 1 COMPLETATA'
+                      ? 'MONOPOSTO GP COMPLETATA'
                       : 'SFIDA TERMINATA'}
                 </span>
                 <h1>
@@ -2155,7 +2155,7 @@ export default function App() {
                   </>
                 ) : hud.finished ? (
                   <>
-                    <p>Hai completato tutti i paesaggi con la Formula 1.</p>
+                    <p>Hai completato tutti i paesaggi con la Monoposto GP.</p>
                     <p className="credits">
                       GIOCO REALIZZATO DA Gennaro Mogavero e Camilla&amp;Leonardo.
                     </p>

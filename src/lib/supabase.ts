@@ -38,17 +38,17 @@ export const BADGE_DEFS: BadgeDef[] = [
   { id: 'speed_300', icon: '💨', title: 'Oltre 250 km/h', desc: 'Supera i 250 km/h in pista (ERS o Turbo)' },
   { id: 'sphinx_visitor', icon: '🐪', title: 'Re della Sfinge', desc: 'Raggiungi il Deserto' },
   { id: 'mars_lander', icon: '🪐', title: 'Pioniere Marziano', desc: 'Raggiungi Marte' },
-  { id: 'f1_winner', icon: '🏆', title: 'Campione F1', desc: 'Completa Sfida Evoluzione' },
+  { id: 'f1_winner', icon: '🏆', title: 'Campione GP', desc: 'Completa Sfida Evoluzione' },
 ];
 
 const DAILY_HIGH_TIER_COMBOS: { levelIndex: number; carIndex: number; tag: string }[] = [
-  { levelIndex: 7, carIndex: 5, tag: 'F1 su Marte · 0.5G' },
+  { levelIndex: 7, carIndex: 5, tag: 'Monoposto GP su Marte · 0.5G' },
   { levelIndex: 2, carIndex: 3, tag: 'Cabrio sul Passo Montano' },
   { levelIndex: 6, carIndex: 4, tag: 'Sportiva sulla Luna · 0.28G' },
-  { levelIndex: 3, carIndex: 5, tag: 'F1 Notturna in Città' },
+  { levelIndex: 3, carIndex: 5, tag: 'Monoposto GP Notturna in Città' },
   { levelIndex: 4, carIndex: 4, tag: 'Sportiva su Ghiaccio Antartico' },
   { levelIndex: 5, carIndex: 3, tag: 'Cabrio in Amazzonia' },
-  { levelIndex: 1, carIndex: 5, tag: 'F1 tra le Dune del Deserto' },
+  { levelIndex: 1, carIndex: 5, tag: 'Monoposto GP tra le Dune del Deserto' },
 ];
 
 export function getDailyChallenge() {

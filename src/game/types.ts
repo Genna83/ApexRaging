@@ -29,7 +29,7 @@ export interface ChampionshipStanding {
 export const MUSIC_TRACKS: { id: MusicTrackId; name: string; desc: string }[] = [
   { id: 'synthwave', name: 'SYNTHWAVE 80s', desc: 'Beat retro OutRun · basso pulsante e arpeggi luminosi' },
   { id: 'lofi_chill', name: 'SUNSET LO-FI', desc: 'Groove rilassato · piano elettrico e campane morbide' },
-  { id: 'cyber_f1', name: 'CYBER F1', desc: 'Elettronica ad alta energia · 134 BPM per alte velocità' },
+  { id: 'cyber_f1', name: 'CYBER GP', desc: 'Elettronica ad alta energia · 134 BPM per alte velocità' },
   { id: 'cosmic', name: 'COSMIC HORIZON', desc: 'Synth spaziale cristallino · ideale per Luna e Marte' },
   { id: 'off', name: 'SOLO MOTORE', desc: 'Nessuna musica · solo motore, gomme e ambiente' },
 ];
@@ -257,7 +257,7 @@ export const CAR_MODELS = [
     engine: { base: 68, range: 260, harmonic: 3, waveform: 'sawtooth' as OscillatorType, subWaveform: 'square' as OscillatorType, harmonicWaveform: 'sawtooth' as OscillatorType, filter: 1100, filterRange: 2100, volume: 0.25, noise: 0.035 },
   },
   {
-    name: 'AUTO DI FORMULA 1', color: 0xf7f3e8, maxSpeed: 220,
+    name: 'MONOPOSTO GP', color: 0xf7f3e8, maxSpeed: 220,
     abilityName: 'DRS & DOWNFORCE',
     abilityDesc: 'Alto grip in velocità · premi SHIFT per scaricare ERS (255 km/h)',
     engine: { base: 88, range: 340, harmonic: 4, waveform: 'sawtooth' as OscillatorType, subWaveform: 'square' as OscillatorType, harmonicWaveform: 'sawtooth' as OscillatorType, filter: 1500, filterRange: 2800, volume: 0.3, noise: 0.05 },
