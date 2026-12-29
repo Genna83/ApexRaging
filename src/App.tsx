@@ -1584,27 +1584,52 @@ export default function App() {
           )}
 
           <div className={`touch-controls ${autoAccel ? 'auto-gas' : ''} ${!hud.canBoost ? 'no-boost' : ''}`} aria-label="Controlli touch">
-            <div className="touch-left-wrap">
-              {hud.missileAmmo > 0 && (
-                <button type="button" className="touch-btn fire" {...bindTouch('fire')}>
-                  🚀 {hud.missileAmmo}
-                </button>
-              )}
-              <div className="touch-cluster left">
-                <button type="button" className="touch-btn" aria-label="Sterza sinistra" {...bindTouch('left')}>◀</button>
-                <button type="button" className="touch-btn" aria-label="Sterza destra" {...bindTouch('right')}>▶</button>
-              </div>
-            </div>
-            <div className="touch-cluster right">
-              <button type="button" className="touch-btn small drift" {...bindTouch('handbrake')}>DRIFT</button>
-              {hud.canBoost && (
-                <button type="button" className="touch-btn small accent" {...bindTouch('boost')}>BOOST</button>
-              )}
-              <button type="button" className="touch-btn brake" {...bindTouch('brake')}>FRENO</button>
-              {!autoAccel && (
-                <button type="button" className="touch-btn gas" {...bindTouch('accelerate')}>GAS</button>
-              )}
-            </div>
+            {autoAccel ? (
+              <>
+                <div className="touch-left-wrap">
+                  <div className="touch-aux-row">
+                    {hud.missileAmmo > 0 && (
+                      <button type="button" className="touch-btn fire" {...bindTouch('fire')}>
+                        🚀 {hud.missileAmmo}
+                      </button>
+                    )}
+                    <button type="button" className="touch-btn small drift" {...bindTouch('handbrake')}>DRIFT</button>
+                  </div>
+                  <button type="button" className="touch-btn steer-wide" aria-label="Sterza sinistra" {...bindTouch('left')}>◀</button>
+                </div>
+                <div className="touch-right-wrap">
+                  <div className="touch-aux-row right">
+                    {hud.canBoost && (
+                      <button type="button" className="touch-btn small accent" {...bindTouch('boost')}>BOOST</button>
+                    )}
+                    <button type="button" className="touch-btn small brake" {...bindTouch('brake')}>FRENO</button>
+                  </div>
+                  <button type="button" className="touch-btn steer-wide" aria-label="Sterza destra" {...bindTouch('right')}>▶</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="touch-left-wrap">
+                  {hud.missileAmmo > 0 && (
+                    <button type="button" className="touch-btn fire" {...bindTouch('fire')}>
+                      🚀 {hud.missileAmmo}
+                    </button>
+                  )}
+                  <div className="touch-cluster left">
+                    <button type="button" className="touch-btn" aria-label="Sterza sinistra" {...bindTouch('left')}>◀</button>
+                    <button type="button" className="touch-btn" aria-label="Sterza destra" {...bindTouch('right')}>▶</button>
+                  </div>
+                </div>
+                <div className="touch-cluster right">
+                  <button type="button" className="touch-btn small drift" {...bindTouch('handbrake')}>DRIFT</button>
+                  {hud.canBoost && (
+                    <button type="button" className="touch-btn small accent" {...bindTouch('boost')}>BOOST</button>
+                  )}
+                  <button type="button" className="touch-btn brake" {...bindTouch('brake')}>FRENO</button>
+                  <button type="button" className="touch-btn gas" {...bindTouch('accelerate')}>GAS</button>
+                </div>
+              </>
+            )}
           </div>
 
           {hud.paused && !hud.gameOver && !hud.finished && (
