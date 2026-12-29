@@ -80,15 +80,13 @@ export function makeRoadHazard(type: RoadHazardType) {
           polygonOffsetFactor: -2,
         })
       : new THREE.MeshPhysicalMaterial({
-          color: 0x0a0d12,
-          emissive: 0x2a1808,
-          emissiveIntensity: 0.45,
+          color: 0x0b0d12,
           transparent: true,
           opacity: 0.96,
-          roughness: 0.08,
-          metalness: 0.65,
+          roughness: 0.05,
+          metalness: 0.5,
           clearcoat: 1,
-          clearcoatRoughness: 0.06,
+          clearcoatRoughness: 0.04,
           depthWrite: false,
           side: THREE.DoubleSide,
           polygonOffset: true,
@@ -103,36 +101,45 @@ export function makeRoadHazard(type: RoadHazardType) {
   );
   group.add(mesh);
   if (type === 'oil') {
-    const rimGeo = new THREE.RingGeometry(0.92, 1.08, 24);
-    rimGeo.rotateX(-Math.PI / 2);
-    const rim = new THREE.Mesh(
-      rimGeo,
+    // Natural glossy sky-reflection highlight on the wet black oil surface
+    const glossGeo = new THREE.CircleGeometry(0.5, 20);
+    glossGeo.rotateX(-Math.PI / 2);
+    const gloss = new THREE.Mesh(
+      glossGeo,
       new THREE.MeshBasicMaterial({
-        color: 0xffa726,
+        color: 0xdde8f2,
         transparent: true,
-        opacity: 0.68,
-        side: THREE.DoubleSide,
+        opacity: 0.24,
         depthWrite: false,
       }),
     );
-    rim.position.y = 0.06;
-    rim.scale.set(1.85, 1, 1.25);
-    group.add(rim);
+    gloss.position.set(-0.4, 0.062, 0.18);
+    gloss.scale.set(1.45, 1, 0.58);
+    group.add(gloss);
 
-    const sheenGeo = new THREE.CircleGeometry(0.58, 20);
-    sheenGeo.rotateX(-Math.PI / 2);
-    const sheen = new THREE.Mesh(
-      sheenGeo,
-      new THREE.MeshBasicMaterial({
-        color: 0xb366ff,
-        transparent: true,
-        opacity: 0.48,
-        depthWrite: false,
-      }),
+    // Tipped yellow/black motor-oil drum at the edge of the slick for instant readability
+    const drum = new THREE.Group();
+    const drumBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.24, 0.62, 14),
+      new THREE.MeshStandardMaterial({ color: 0xf5b800, roughness: 0.38, metalness: 0.25 }),
     );
-    sheen.position.set(-0.35, 0.063, 0.15);
-    sheen.scale.set(1.35, 1, 0.72);
-    group.add(sheen);
+    drumBody.castShadow = true;
+    drum.add(drumBody);
+    const drumBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.245, 0.245, 0.18, 14),
+      new THREE.MeshStandardMaterial({ color: 0x1b1f26, roughness: 0.5 }),
+    );
+    drum.add(drumBand);
+    const drumCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.07, 0.07, 0.08, 10),
+      new THREE.MeshStandardMaterial({ color: 0xe53935, roughness: 0.35 }),
+    );
+    drumCap.position.set(0.08, 0.33, 0);
+    drum.add(drumCap);
+    drum.rotation.z = Math.PI / 2;
+    drum.rotation.y = 0.45;
+    drum.position.set(1.45, 0.24, -0.35);
+    group.add(drum);
   }
   if (type === 'puddle' || type === 'ice') {
     const highlightGeometry = new THREE.CircleGeometry(0.55, 24);
