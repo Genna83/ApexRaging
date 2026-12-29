@@ -23,6 +23,7 @@ import { groundedMinY } from './marsBiome';
 import { registerAmbientSound } from './types';
 import {
   forkBranchHeading,
+  getActiveRoadCircuit,
   roadElevation,
   roadHeading,
   roadPoint,
@@ -587,7 +588,9 @@ export function buildForestBiome(target: THREE.Group, random: () => number) {
   }
 
   // --- Express Forest Railway Train & Overhead Bush Airplane ---
-  addExpressTrain(target, 1, 52, -180, 690, 0x26734d);
+  if (!getActiveRoadCircuit()) {
+    addExpressTrain(target, 1, 52, -180, 690, 0x26734d);
+  }
   addAirplane(target, -35, 62, 0xe84a3c, 42, 0.4);
 
   // --- Grounded Grandstand outside right fork ---
@@ -1248,7 +1251,9 @@ export function buildMountainBiome(target: THREE.Group, random: () => number) {
   for (let e = 0; e < 6; e += 1) {
     addFlappingBird(target, (e - 2.5) * 28, 34 + (e % 3) * 6, 610 - e * 120, 34, 28, 0x453124, 1.35, 0.42 + e * 0.05, e * 1.4);
   }
-  addExpressTrain(target, -1, 52, -160, 680, 0xd93026);
+  if (!getActiveRoadCircuit()) {
+    addExpressTrain(target, -1, 52, -160, 680, 0xd93026);
+  }
   addAirplane(target, 28, 84, 0x2c82d4, 52, 2.1);
 
   target.userData.earthAnim = anim;
@@ -1434,7 +1439,7 @@ export function buildCityBiome(target: THREE.Group, random: () => number) {
   }
 
   // --- Elevated Monorail Viaduct crossing OVER the highway + ANIMATED High-Speed Train (z = 455) ---
-  {
+  if (!getActiveRoadCircuit()) {
     const center = roadPoint(455);
     const elev = roadElevation(455);
     const yaw = roadHeading(455);

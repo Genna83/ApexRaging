@@ -697,6 +697,33 @@ export function createDetailedCar(color: number, ai = false, raceNumber = 7, mod
     boostGlowLight = new THREE.PointLight(0x4de8ff, 0, 16, 1.5);
     boostGlowLight.position.set(0, bodyY + 0.1, rearZ + 0.5);
     group.add(boostGlowLight);
+
+    // Soft ambient-occlusion contact shadow grounding the car onto the asphalt
+    const shadowCanvas = document.createElement('canvas');
+    shadowCanvas.width = 128;
+    shadowCanvas.height = 128;
+    const sCtx = shadowCanvas.getContext('2d')!;
+    const sGrad = sCtx.createRadialGradient(64, 64, 14, 64, 64, 62);
+    sGrad.addColorStop(0, 'rgba(6, 10, 14, 0.62)');
+    sGrad.addColorStop(0.55, 'rgba(6, 10, 14, 0.34)');
+    sGrad.addColorStop(1, 'rgba(6, 10, 14, 0)');
+    sCtx.fillStyle = sGrad;
+    sCtx.fillRect(0, 0, 128, 128);
+    const contactTex = new THREE.CanvasTexture(shadowCanvas);
+    const contactPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(width + 1.1, length + 1.3),
+      new THREE.MeshBasicMaterial({
+        map: contactTex,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+      }),
+    );
+    contactPlane.rotation.x = -Math.PI / 2;
+    contactPlane.position.y = 0.04;
+    contactPlane.userData.noMerge = true;
+    exterior.add(contactPlane);
   }
 
   group.userData.isPlayer = !ai;

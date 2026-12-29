@@ -54,7 +54,7 @@ import {
   saveTimeRecord,
   saveUserSettings,
 } from './storage';
-import { getAtmosphereTexture } from './textures';
+import { getAtmosphereTexture, setMaxTextureAnisotropy } from './textures';
 import {
   AI_CAR_COUNT,
   AI_COLORS,
@@ -314,10 +314,11 @@ export class RacingGame {
     this.scene.fog = new THREE.Fog(0xb9d9e8, 220, 480);
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 1000);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    setMaxTextureAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
     this.renderer.setSize(width, height);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
