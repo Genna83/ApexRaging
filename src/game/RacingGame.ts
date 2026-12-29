@@ -226,6 +226,7 @@ export class RacingGame {
   private timeRemaining = 45;
   private gateReward = 45;
   private carModelIndex = 0;
+  private aiModelIndex = -1;
   private playerMaxSpeed = CAR_MODELS[0].maxSpeed;
   private gameOver = false;
   private finished = false;
@@ -476,9 +477,7 @@ export class RacingGame {
       this.player.group.rotation.y = startHeading;
       this.scene.add(this.player.group);
       this.applyBiomeLighting(LEVELS[this.levelIndex]);
-      if (worldChanged) {
-        this.refreshAiCars(true);
-      }
+      this.refreshAiCars(true);
       this.emitHud(true);
     }
   }
@@ -1005,6 +1004,7 @@ export class RacingGame {
   }
 
   private refreshAiCars(resetPositions = false) {
+    this.aiModelIndex = this.carModelIndex;
     const previous = this.aiCars;
     const count = this.getActiveAiCount();
     this.aiCars = [];
@@ -2198,7 +2198,7 @@ export class RacingGame {
     this.applyBiomeLighting(LEVELS[this.levelIndex]);
 
     const aiCount = this.getActiveAiCount();
-    if (canReusePlayer && this.aiCars.length === aiCount) {
+    if (canReusePlayer && this.aiCars.length === aiCount && this.aiModelIndex === this.carModelIndex) {
       this.aiCars.forEach((car, index) => {
         car.lane = AI_LANES[index % AI_LANES.length];
         if (this.activeCircuit) {
