@@ -59,6 +59,8 @@ import {
   AI_CAR_COUNT,
   AI_COLORS,
   AI_LANES,
+  AmbientSoundAnchor,
+  AmbientSoundKind,
   AtmosphereEffect,
   AtmosphereKind,
   CameraMode,
@@ -146,6 +148,7 @@ export class RacingGame {
   private championshipStage = 0;
   private championshipTotalStages = 0;
   private raceStandingsCache: RaceStandingEntry[] = [];
+  private proximityTempVec = new THREE.Vector3();
   private raceCountdown = 0;
   private lastStartLightStep = 0;
   private racePosition = 1;
@@ -3793,6 +3796,40 @@ export class RacingGame {
         this.transitionActive && this.transitionToTheme ? LEVELS.indexOf(this.transitionToTheme) : null,
       transitionProgress: this.transitionActive ? this.transitionProgress : 0,
     });
+
+    if (!this.started || this.paused || this.gameOver || this.finished || !this.player) {
+      this.audio.updateProximityAmbience({}, LEVELS[this.levelIndex].detail, this.mode === 'cockpit');
+      return;
+    }
+
+    const levels: Partial<Record<AmbientSoundKind, number>> = {};
+    const playerPos = this.player.group.position;
+    const envs = [this.environment, this.outgoingEnvironment, this.incomingEnvironment];
+    for (const env of envs) {
+      if (!env) continue;
+      const anchors = env.userData.ambientSounds as AmbientSoundAnchor[] | undefined;
+      if (!anchors || anchors.length === 0) continue;
+      for (const anchor of anchors) {
+        if (anchor.object) {
+          anchor.object.getWorldPosition(this.proximityTempVec);
+        } else {
+          this.proximityTempVec.set(
+            env.position.x + (anchor.x ?? 0),
+            env.position.y + (anchor.y ?? 0),
+            env.position.z + (anchor.z ?? 0),
+          );
+        }
+        const dist = this.proximityTempVec.distanceTo(playerPos);
+        if (dist >= anchor.maxDist) continue;
+        const linear = 1 - dist / anchor.maxDist;
+        const intensity = linear * linear;
+        const prev = levels[anchor.kind] ?? 0;
+        if (intensity > prev) {
+          levels[anchor.kind] = intensity;
+        }
+      }
+    }
+    this.audio.updateProximityAmbience(levels, LEVELS[this.levelIndex].detail, this.mode === 'cockpit');
   }
 
   private updateSunShadow() {

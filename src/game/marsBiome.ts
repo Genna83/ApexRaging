@@ -20,7 +20,7 @@ import {
   getSpaceshipHullTexture,
   makeTextSprite,
 } from './textures';
-import { ROAD_HALF_WIDTH } from './types';
+import { registerAmbientSound, ROAD_HALF_WIDTH } from './types';
 import {
   addMartianMonster,
   addOrbitingSatellite,
@@ -553,6 +553,7 @@ export function buildMarsBiome(target: THREE.Group, random: () => number) {
     }
 
     target.add(pad);
+    registerAmbientSound(target, { kind: 'rocket', object: pad, maxDist: 185 });
   }
 
   // --- 9. Rotating Comms Radar Towers ---

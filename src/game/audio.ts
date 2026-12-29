@@ -1,8 +1,10 @@
 import {
+  AmbientSoundKind,
   CAR_MODELS,
   clamp,
   EngineAudioLayer,
   LEVELS,
+  LevelTheme,
   midiToFrequency,
   MUSIC_TRACKS,
   MusicTrackId,
@@ -147,6 +149,13 @@ export class AudioEngine {
   private musicTrack: MusicTrackId = 'synthwave';
   private audioSources: (OscillatorNode | AudioBufferSourceNode)[] = [];
   private nextBirdTime = 0;
+  private nextAnimalCallTime = 0;
+  private nextTrainHornTime = 0;
+  private trainProxGain: GainNode | null = null;
+  private pumpProxGain: GainNode | null = null;
+  private metroProxGain: GainNode | null = null;
+  private planeProxGain: GainNode | null = null;
+  private rocketProxGain: GainNode | null = null;
   private lastGear = 0;
   public soundOn = true;
 
@@ -387,7 +396,125 @@ export class AudioEngine {
     this.musicGain = musicGain;
 
     this.nextBirdTime = context.currentTime + 3;
+    this.nextAnimalCallTime = context.currentTime + 1.5;
+    this.nextTrainHornTime = context.currentTime + 4;
     this.nextMusicStepTime = context.currentTime + 0.1;
+
+    // --- Spatial proximity ambient layers (train, pumpjack, metro, airplane, rocket) ---
+    // 1. Express train: rhythmic chug LFO + low-mid rail rumble
+    const trainSrc = context.createBufferSource();
+    trainSrc.buffer = this.brownNoiseBuffer;
+    trainSrc.loop = true;
+    const trainFilter = context.createBiquadFilter();
+    trainFilter.type = 'bandpass';
+    trainFilter.frequency.value = 190;
+    trainFilter.Q.value = 1.4;
+    const trainChugGain = context.createGain();
+    trainChugGain.gain.value = 0.7;
+    const trainLfo = context.createOscillator();
+    trainLfo.type = 'sine';
+    trainLfo.frequency.value = 4.2;
+    const trainLfoAmt = context.createGain();
+    trainLfoAmt.gain.value = 0.3;
+    trainLfo.connect(trainLfoAmt);
+    trainLfoAmt.connect(trainChugGain.gain);
+    const trainProxGain = context.createGain();
+    trainProxGain.gain.value = 0.0001;
+    trainSrc.connect(trainFilter);
+    trainFilter.connect(trainChugGain);
+    trainChugGain.connect(trainProxGain);
+    trainProxGain.connect(master);
+    trainSrc.start();
+    trainLfo.start();
+    this.audioSources.push(trainSrc, trainLfo);
+    this.trainProxGain = trainProxGain;
+
+    // 2. Oil pumpjack: slow heavy hydraulic thump/hum (1.6 Hz matching horsehead beam)
+    const pumpOsc = context.createOscillator();
+    pumpOsc.type = 'sawtooth';
+    pumpOsc.frequency.value = 58;
+    const pumpFilter = context.createBiquadFilter();
+    pumpFilter.type = 'lowpass';
+    pumpFilter.frequency.value = 160;
+    const pumpPulse = context.createGain();
+    pumpPulse.gain.value = 0.55;
+    const pumpLfo = context.createOscillator();
+    pumpLfo.type = 'sine';
+    pumpLfo.frequency.value = 1.6;
+    const pumpLfoAmt = context.createGain();
+    pumpLfoAmt.gain.value = 0.45;
+    pumpLfo.connect(pumpLfoAmt);
+    pumpLfoAmt.connect(pumpPulse.gain);
+    const pumpProxGain = context.createGain();
+    pumpProxGain.gain.value = 0.0001;
+    pumpOsc.connect(pumpFilter);
+    pumpFilter.connect(pumpPulse);
+    pumpPulse.connect(pumpProxGain);
+    pumpProxGain.connect(master);
+    pumpOsc.start();
+    pumpLfo.start();
+    this.audioSources.push(pumpOsc, pumpLfo);
+    this.pumpProxGain = pumpProxGain;
+
+    // 3. City monorail/metro: sleek electric hum + high-speed air whoosh
+    const metroOsc = context.createOscillator();
+    metroOsc.type = 'triangle';
+    metroOsc.frequency.value = 165;
+    const metroWhoosh = context.createBufferSource();
+    metroWhoosh.buffer = this.whiteNoiseBuffer;
+    metroWhoosh.loop = true;
+    const metroFilter = context.createBiquadFilter();
+    metroFilter.type = 'bandpass';
+    metroFilter.frequency.value = 520;
+    metroFilter.Q.value = 1.8;
+    const metroProxGain = context.createGain();
+    metroProxGain.gain.value = 0.0001;
+    metroOsc.connect(metroFilter);
+    metroWhoosh.connect(metroFilter);
+    metroFilter.connect(metroProxGain);
+    metroProxGain.connect(master);
+    metroOsc.start();
+    metroWhoosh.start();
+    this.audioSources.push(metroOsc, metroWhoosh);
+    this.metroProxGain = metroProxGain;
+
+    // 4. Airplane / Jet: deep turbine roar
+    const planeSrc = context.createBufferSource();
+    planeSrc.buffer = this.brownNoiseBuffer;
+    planeSrc.loop = true;
+    const planeFilter = context.createBiquadFilter();
+    planeFilter.type = 'bandpass';
+    planeFilter.frequency.value = 340;
+    planeFilter.Q.value = 0.9;
+    const planeProxGain = context.createGain();
+    planeProxGain.gain.value = 0.0001;
+    planeSrc.connect(planeFilter);
+    planeFilter.connect(planeProxGain);
+    planeProxGain.connect(master);
+    planeSrc.start();
+    this.audioSources.push(planeSrc);
+    this.planeProxGain = planeProxGain;
+
+    // 5. Mars rocket pad: deep sub-bass pre-ignition rumble
+    const rocketSrc = context.createBufferSource();
+    rocketSrc.buffer = this.brownNoiseBuffer;
+    rocketSrc.loop = true;
+    const rocketSub = context.createOscillator();
+    rocketSub.type = 'sine';
+    rocketSub.frequency.value = 44;
+    const rocketFilter = context.createBiquadFilter();
+    rocketFilter.type = 'lowpass';
+    rocketFilter.frequency.value = 175;
+    const rocketProxGain = context.createGain();
+    rocketProxGain.gain.value = 0.0001;
+    rocketSrc.connect(rocketFilter);
+    rocketSub.connect(rocketFilter);
+    rocketFilter.connect(rocketProxGain);
+    rocketProxGain.connect(master);
+    rocketSrc.start();
+    rocketSub.start();
+    this.audioSources.push(rocketSrc, rocketSub);
+    this.rocketProxGain = rocketProxGain;
   }
 
   toggleSound() {
@@ -549,6 +676,112 @@ export class AudioEngine {
       this.playBird();
       this.nextBirdTime = now + 5 + Math.random() * 9;
     }
+  }
+
+  updateProximityAmbience(
+    levels: Partial<Record<AmbientSoundKind, number>>,
+    biomeDetail: LevelTheme['detail'],
+    cockpit: boolean,
+  ) {
+    const context = this.audioContext;
+    if (!context || !this.masterGain) return;
+    const now = context.currentTime;
+    const damp = this.soundOn ? (cockpit ? 0.58 : 1) : 0;
+
+    const trainLv = (levels.train ?? 0) * damp;
+    const pumpLv = (levels.pumpjack ?? 0) * damp;
+    const metroLv = (levels.metro ?? 0) * damp;
+    const planeLv = (levels.airplane ?? 0) * damp;
+    const rocketLv = (levels.rocket ?? 0) * damp;
+    const animalLv = (levels.animal ?? 0) * damp;
+
+    this.trainProxGain?.gain.setTargetAtTime(Math.max(0.0001, trainLv * 0.22), now, 0.12);
+    this.pumpProxGain?.gain.setTargetAtTime(Math.max(0.0001, pumpLv * 0.14), now, 0.12);
+    this.metroProxGain?.gain.setTargetAtTime(Math.max(0.0001, metroLv * 0.16), now, 0.12);
+    this.planeProxGain?.gain.setTargetAtTime(Math.max(0.0001, planeLv * 0.2), now, 0.15);
+    this.rocketProxGain?.gain.setTargetAtTime(Math.max(0.0001, rocketLv * 0.24), now, 0.15);
+
+    // Distant train horn when passing close to the locomotive
+    if (trainLv > 0.38 && now >= this.nextTrainHornTime) {
+      this.nextTrainHornTime = now + 7 + Math.random() * 6;
+      this.playTrainHorn(context, now, trainLv * 0.085);
+    }
+
+    // Distance-scaled animal calls (cows/wolves/camels/penguins/macaws)
+    if (animalLv > 0.08 && now >= this.nextAnimalCallTime) {
+      this.nextAnimalCallTime = now + 2.8 + Math.random() * 3.5;
+      this.playAnimalCall(context, now, biomeDetail, animalLv * 0.12);
+    }
+  }
+
+  private playTrainHorn(context: AudioContext, now: number, volume: number) {
+    if (!this.masterGain) return;
+    for (const freq of [277, 349]) {
+      const osc = context.createOscillator();
+      const g = context.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      const filter = context.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 950;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(volume, now + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.85);
+      osc.connect(filter);
+      filter.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.9);
+      this.autoDisconnect(osc, filter, g);
+    }
+  }
+
+  private playAnimalCall(
+    context: AudioContext,
+    now: number,
+    biomeDetail: LevelTheme['detail'],
+    volume: number,
+  ) {
+    if (!this.masterGain) return;
+    const osc = context.createOscillator();
+    const g = context.createGain();
+    const isIce = biomeDetail === 'ice';
+    const isAmazon = biomeDetail === 'amazon';
+    const isForest = biomeDetail === 'forest' || biomeDetail === 'mountain';
+    if (isIce) {
+      // Penguin squawk
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(540 + Math.random() * 140, now);
+      osc.frequency.exponentialRampToValueAtTime(380, now + 0.22);
+    } else if (isAmazon) {
+      // Macaw tropical call
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1150 + Math.random() * 300, now);
+      osc.frequency.exponentialRampToValueAtTime(760, now + 0.18);
+    } else if (isForest) {
+      // Low grazing cow/deer call
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(145 + Math.random() * 30, now);
+      osc.frequency.linearRampToValueAtTime(118, now + 0.45);
+    } else {
+      // Desert camel / wildlife grunt
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(190 + Math.random() * 45, now);
+      osc.frequency.exponentialRampToValueAtTime(135, now + 0.34);
+    }
+    const filter = context.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = isAmazon ? 2600 : isIce ? 1600 : 620;
+    const dur = isIce || isAmazon ? 0.25 : 0.48;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(volume, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(filter);
+    filter.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.04);
+    this.autoDisconnect(osc, filter, g);
   }
 
   private updateMusic(

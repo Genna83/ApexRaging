@@ -333,6 +333,25 @@ export interface EngineAudioLayer {
 
 export type AtmosphereKind = 'snow' | 'fireflies' | 'sand';
 export type RoadHazardType = 'puddle' | 'oil' | 'ice' | 'ramp';
+export type AmbientSoundKind = 'train' | 'pumpjack' | 'metro' | 'airplane' | 'rocket' | 'animal';
+
+export interface AmbientSoundAnchor {
+  kind: AmbientSoundKind;
+  object?: THREE.Object3D;
+  x?: number;
+  y?: number;
+  z?: number;
+  maxDist: number;
+}
+
+export function registerAmbientSound(target: THREE.Group, anchor: AmbientSoundAnchor) {
+  let list = target.userData.ambientSounds as AmbientSoundAnchor[] | undefined;
+  if (!list) {
+    list = [];
+    target.userData.ambientSounds = list;
+  }
+  list.push(anchor);
+}
 
 export interface AtmosphereEffect {
   kind: AtmosphereKind;

@@ -18,6 +18,7 @@ import {
   addVolumetricSunbeam,
 } from './lighting';
 import { groundedMinY } from './marsBiome';
+import { registerAmbientSound } from './types';
 import {
   forkBranchHeading,
   roadElevation,
@@ -384,6 +385,9 @@ export function buildAntarcticaBiome(target: THREE.Group, random: () => number) 
     penguin.add(body, belly, beak);
     target.add(penguin);
     anim.waddle!.push({ obj: penguin, phase: i * 0.9 });
+    if (i % 3 === 0) {
+      registerAmbientSound(target, { kind: 'animal', object: penguin, maxDist: 45 });
+    }
   }
 
   // --- Carved Snow-Brick Igloos with warm interior glow ---
