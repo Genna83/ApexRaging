@@ -26,9 +26,11 @@ import {
   buildCircuitWorld,
   CircuitData,
   circuitPointAt,
+  circuitTerrainHeight,
   getCircuit,
   projectOntoCircuit,
 } from './circuits';
+import { ColliderGrid, resolveCircleAgainstGrid } from './colliders';
 import {
   carGroundHeight,
   distanceOutsideRoad,
@@ -441,7 +443,15 @@ export class RacingGame {
 
   private getTrackGroundY(x: number, z: number) {
     if (this.activeCircuit) {
-      return projectOntoCircuit(this.activeCircuit, x, z).groundY + 0.12;
+      const proj = projectOntoCircuit(this.activeCircuit, x, z);
+      const roadY = proj.groundY + 0.12;
+      if (proj.distance <= this.activeCircuit.halfWidth) return roadY;
+      const t = THREE.MathUtils.smoothstep(
+        proj.distance,
+        this.activeCircuit.halfWidth,
+        this.activeCircuit.halfWidth + 10,
+      );
+      return THREE.MathUtils.lerp(roadY, circuitTerrainHeight(this.activeCircuit, x, z) + 0.08, t);
     }
     return carGroundHeight(x, z);
   }
@@ -2995,6 +3005,75 @@ export class RacingGame {
     }
   }
 
+  private handleEnvironmentCollisions() {
+    const car = this.player;
+    if (!car) return;
+    const envs = [
+      this.environment,
+      this.outgoingEnvironment,
+      this.incomingEnvironment,
+      this.transitionZone,
+    ];
+    const fwdX = -Math.sin(car.heading);
+    const fwdZ = -Math.cos(car.heading);
+    const carBottomY = this.getTrackGroundY(car.group.position.x, car.group.position.z) + car.airHeight;
+    const carTopY = carBottomY + 1.4;
+    const sampleOffsets = [1.15, -1.15];
+    let anyHit = false;
+    let totalPushX = 0;
+    let totalPushZ = 0;
+
+    for (const env of envs) {
+      if (!env) continue;
+      const grid = env.userData.colliderGrid as ColliderGrid | undefined;
+      if (!grid) continue;
+      const ex = env.position.x;
+      const ez = env.position.z;
+
+      for (const offset of sampleOffsets) {
+        const lx = car.group.position.x - ex + fwdX * offset;
+        const lz = car.group.position.z - ez + fwdZ * offset;
+        const res = resolveCircleAgainstGrid(grid, lx, lz, carBottomY, carTopY, 0.95);
+        if (res.hit) {
+          car.group.position.x += res.pushX;
+          car.group.position.z += res.pushZ;
+          totalPushX += res.pushX;
+          totalPushZ += res.pushZ;
+          anyHit = true;
+        }
+      }
+    }
+
+    if (!anyHit) return;
+
+    const pushLen = Math.hypot(totalPushX, totalPushZ);
+    const prevSpeed = car.speed;
+    if (pushLen > 0.0001) {
+      const nx = totalPushX / pushLen;
+      const nz = totalPushZ / pushLen;
+      const headDot = nx * fwdX + nz * fwdZ;
+      if (headDot < -0.35 && car.speed > 0) {
+        car.speed = Math.min(car.speed * 0.3, 4.5);
+      } else if (headDot > 0.35 && car.speed < 0) {
+        car.speed = Math.max(car.speed * 0.3, -3);
+      } else {
+        car.speed *= 0.86;
+      }
+    }
+
+    car.group.position.y =
+      this.getTrackGroundY(car.group.position.x, car.group.position.z) + car.airHeight;
+
+    if (car.collisionCooldown <= 0 && Math.abs(prevSpeed) > 4.5) {
+      car.collisionCooldown = 0.45;
+      this.collisionTimer = 0.45;
+      this.audio.playCollisionSound();
+      this.spawnCollisionParticles(car.group.position.clone());
+      this.resetCombo();
+      this.triggerImpactFeedback('collision', 0.32, -2.6, 0.4, 0.32);
+    }
+  }
+
   private handleCollisions(dt: number) {
     const playerPosition = this.player.group.position;
     const isSportCar = this.carModelIndex === 4;
@@ -3648,6 +3727,7 @@ export class RacingGame {
     if (this.started && !this.gameOver && !this.finished) {
       // The player keeps full control during a landscape transition.
       this.updatePlayer(dt);
+      this.handleEnvironmentCollisions();
       this.updateGhost(dt);
       const px = this.player.group.position.x;
       const pz = this.player.group.position.z;

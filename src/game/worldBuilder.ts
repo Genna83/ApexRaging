@@ -17,6 +17,7 @@ import {
   finalizeGlowHalos,
 } from './lighting';
 import { buildMarsBiome } from './marsBiome';
+import { buildEnvironmentColliders } from './colliders';
 import {
   buildBiomeProp,
   createForkBranchRibbon,
@@ -153,6 +154,7 @@ function addHighwayGuardrails(target: THREE.Group, theme: LevelTheme) {
   beamMesh.instanceMatrix.needsUpdate = true;
   postMesh.instanceMatrix.needsUpdate = true;
   reflectorMesh.instanceMatrix.needsUpdate = true;
+  reflectorMesh.userData.noCollision = true;
   target.add(beamMesh, postMesh, reflectorMesh);
 }
 
@@ -222,6 +224,8 @@ function addRoadsideCatEyes(target: THREE.Group, theme: LevelTheme) {
   }
   leftMesh.instanceMatrix.needsUpdate = true;
   rightMesh.instanceMatrix.needsUpdate = true;
+  leftMesh.userData.noCollision = true;
+  rightMesh.userData.noCollision = true;
   target.add(leftMesh, rightMesh);
 }
 
@@ -331,6 +335,7 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
       }),
     );
     ground.receiveShadow = true;
+    ground.userData.noCollision = true;
     targetEnvironment.add(ground);
 
     const isWetRoad = theme.detail === 'city' || theme.detail === 'amazon';
@@ -366,12 +371,19 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
     });
 
     const edgeLineRatio = 8.5 / ROAD_HALF_WIDTH;
-    targetEnvironment.add(createRoadRibbon(0, ROAD_HALF_WIDTH * 2, 0.01, roadMaterial, ROAD_VISUAL_START_Z, FORK_ENTRY_Z));
+    const mainRoad = createRoadRibbon(0, ROAD_HALF_WIDTH * 2, 0.01, roadMaterial, ROAD_VISUAL_START_Z, FORK_ENTRY_Z);
+    mainRoad.userData.noCollision = true;
+    targetEnvironment.add(mainRoad);
     for (const side of [-1, 1] as const) {
-      targetEnvironment.add(createRoadRibbon(side * 8.5, 0.2, 0.035, lineMaterial, ROAD_VISUAL_START_Z, FORK_ENTRY_Z));
-      targetEnvironment.add(createForkBranchRibbon(side, 0, null, 0.012, forkRoadMaterial));
-      targetEnvironment.add(createForkBranchRibbon(side, -edgeLineRatio, 0.2, 0.036, lineMaterial));
-      targetEnvironment.add(createForkBranchRibbon(side, edgeLineRatio, 0.2, 0.036, lineMaterial));
+      const edgeLine = createRoadRibbon(side * 8.5, 0.2, 0.035, lineMaterial, ROAD_VISUAL_START_Z, FORK_ENTRY_Z);
+      const branchRoad = createForkBranchRibbon(side, 0, null, 0.012, forkRoadMaterial);
+      const branchLineL = createForkBranchRibbon(side, -edgeLineRatio, 0.2, 0.036, lineMaterial);
+      const branchLineR = createForkBranchRibbon(side, edgeLineRatio, 0.2, 0.036, lineMaterial);
+      edgeLine.userData.noCollision = true;
+      branchRoad.userData.noCollision = true;
+      branchLineL.userData.noCollision = true;
+      branchLineR.userData.noCollision = true;
+      targetEnvironment.add(edgeLine, branchRoad, branchLineL, branchLineR);
     }
 
     const islandMaterial = new THREE.MeshStandardMaterial({
@@ -381,7 +393,9 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
       bumpScale: 0.35,
       roughness: 0.92,
     });
-    targetEnvironment.add(createForkIslandMesh(islandMaterial));
+    const islandMesh = createForkIslandMesh(islandMaterial);
+    islandMesh.userData.noCollision = true;
+    targetEnvironment.add(islandMesh);
 
     // Split nose crash cushion & glowing chevron sign at z = 60.
     const splitNosePos = roadPoint(60);
@@ -410,11 +424,13 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
           const dashPoint = forkBranchPoint(z, side, 0);
           const dash = addBox(targetEnvironment, [0.18, 0.035, 5], [dashPoint.x, elev + 0.038, dashPoint.z], 0xf4f1de, { basic: true });
           dash.rotation.set(slopePitch, heading, 0, 'YXZ');
+          dash.userData.noCollision = true;
 
           const curbColor = Math.floor((z + 240) / 12) % 2 === 0 ? 0xe84a3c : 0xf4f1de;
           const outerCurbPt = forkBranchPoint(z, side, side * (halfW + 0.35));
           const outerCurb = addBox(targetEnvironment, [0.95, 0.16, 5.4], [outerCurbPt.x, elev + 0.08, outerCurbPt.z], curbColor, { roughness: 0.78 });
           outerCurb.rotation.set(slopePitch, heading, 0, 'YXZ');
+          outerCurb.userData.noCollision = true;
 
           if (forkIslandHalfWidth(z) > 0.6) {
             const innerCurbPt = forkBranchPoint(z, side, -side * (halfW + 0.35));
@@ -426,6 +442,7 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
               { roughness: 0.4, emissive: side === -1 ? 0x1eaab5 : 0xc48b1e, emissiveIntensity: 1.2 },
             );
             innerCurb.rotation.set(slopePitch, heading, 0, 'YXZ');
+            innerCurb.userData.noCollision = true;
           }
         }
         continue;
@@ -434,12 +451,14 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
         const point = roadPoint(z, lane);
         const dash = addBox(targetEnvironment, [0.18, 0.035, 5], [point.x, elev + 0.038, point.z], 0xf4f1de, { basic: true });
         dash.rotation.set(slopePitch, roadHeading(z), 0, 'YXZ');
+        dash.userData.noCollision = true;
       }
       for (const side of [-1, 1]) {
         const curbColor = Math.floor((z + 240) / 12) % 2 === 0 ? 0xe84a3c : 0xf4f1de;
         const point = roadPoint(z, side * 9.25);
         const curb = addBox(targetEnvironment, [1.1, 0.16, 5.7], [point.x, elev + 0.08, point.z], curbColor, { roughness: 0.78 });
         curb.rotation.set(slopePitch, roadHeading(z), 0, 'YXZ');
+        curb.userData.noCollision = true;
       }
     }
 
@@ -537,6 +556,7 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
 
     // Collapse all static light halos into 1 single THREE.Points draw call before static mesh merge!
     finalizeGlowHalos(targetEnvironment);
+    buildEnvironmentColliders(targetEnvironment, (x, z) => terrainHeight(x, z));
     mergeStaticMeshes(targetEnvironment);
   } finally {
     setActiveRoadLevelIndex(previousRoadLevel);
@@ -561,31 +581,31 @@ export function buildTransitionZone(fromTheme: LevelTheme, toTheme: LevelTheme) 
       : getLevelTerrainTexture(toTheme.ground, toTheme.detail);
 
   // Opaque base terrain strip matching outgoing biome tint (completely hides z=-480 tile seam!)
-  zone.add(
-    createTerrainStrip(
-      TRANSITION_ZONE_START,
-      TRANSITION_ZONE_END,
-      0.025,
-      cloneTextureWithRepeat(fromTerrain, 34, zoneLength / 21.67),
-      1,
-      1,
-      getTerrainBaseTintHex(fromTheme.detail),
-      true,
-    ),
+  const baseStrip = createTerrainStrip(
+    TRANSITION_ZONE_START,
+    TRANSITION_ZONE_END,
+    0.025,
+    cloneTextureWithRepeat(fromTerrain, 34, zoneLength / 21.67),
+    1,
+    1,
+    getTerrainBaseTintHex(fromTheme.detail),
+    true,
   );
+  baseStrip.userData.noCollision = true;
+  zone.add(baseStrip);
   // Smoothstep-blended incoming terrain strip on top (0% at -240 -> 100% at -625)
-  zone.add(
-    createTerrainStrip(
-      TRANSITION_ZONE_START,
-      TRANSITION_ZONE_END,
-      0.048,
-      cloneTextureWithRepeat(toTerrain, 34, zoneLength / 21.67),
-      0,
-      1,
-      getTerrainBaseTintHex(toTheme.detail),
-      false,
-    ),
+  const blendStrip = createTerrainStrip(
+    TRANSITION_ZONE_START,
+    TRANSITION_ZONE_END,
+    0.048,
+    cloneTextureWithRepeat(toTerrain, 34, zoneLength / 21.67),
+    0,
+    1,
+    getTerrainBaseTintHex(toTheme.detail),
+    false,
   );
+  blendStrip.userData.noCollision = true;
+  zone.add(blendStrip);
 
   const fromWet = fromTheme.detail === 'city' || fromTheme.detail === 'amazon';
   const fromIce = fromTheme.detail === 'ice';
@@ -623,15 +643,15 @@ export function buildTransitionZone(fromTheme: LevelTheme, toTheme: LevelTheme) 
   });
 
   // Opaque outgoing road base + smoothstep incoming road overlay (zero road seam!)
-  zone.add(
-    createStraightRoadRibbon(
-      ROAD_HALF_WIDTH * 2,
-      0.01,
-      fromRoadOpaque,
-      TRANSITION_ZONE_START,
-      TRANSITION_ZONE_END,
-    ),
+  const fromRoadMesh = createStraightRoadRibbon(
+    ROAD_HALF_WIDTH * 2,
+    0.01,
+    fromRoadOpaque,
+    TRANSITION_ZONE_START,
+    TRANSITION_ZONE_END,
   );
+  fromRoadMesh.userData.noCollision = true;
+  zone.add(fromRoadMesh);
   const toRoadMesh = createStraightRoadRibbon(
     ROAD_HALF_WIDTH * 2,
     0.014,
@@ -642,6 +662,7 @@ export function buildTransitionZone(fromTheme: LevelTheme, toTheme: LevelTheme) 
     1,
   );
   toRoadMesh.renderOrder = -1;
+  toRoadMesh.userData.noCollision = true;
   zone.add(toRoadMesh);
 
   let zoneSeed = 7;
@@ -650,6 +671,7 @@ export function buildTransitionZone(fromTheme: LevelTheme, toTheme: LevelTheme) 
     return (zoneSeed - 1) / 2147483646;
   };
   scatterTransitionProps(zone, fromTheme, toTheme, zoneRandom);
+  buildEnvironmentColliders(zone, () => -0.55);
   mergeStaticMeshes(zone);
   return zone;
 }

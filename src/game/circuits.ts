@@ -13,6 +13,7 @@ import {
 import { addBox } from './geometry';
 import { addGlowHalo, addPulsePointLight } from './lighting';
 import { buildMarsBiome } from './marsBiome';
+import { buildEnvironmentColliders } from './colliders';
 import {
   RoadCircuitBridge,
   setActiveRoadCircuit,
@@ -440,6 +441,7 @@ function buildCircuitRoadDetails(circuit: CircuitData, theme: LevelTheme, target
     }
   }
   dashMesh.instanceMatrix.needsUpdate = true;
+  dashMesh.userData.noCollision = true;
   target.add(dashMesh);
 
   // 2. Continuous alternating Red & White curbs on BOTH sides of the circuit
@@ -469,6 +471,8 @@ function buildCircuitRoadDetails(circuit: CircuitData, theme: LevelTheme, target
   whiteMesh.instanceMatrix.needsUpdate = true;
   redMesh.receiveShadow = true;
   whiteMesh.receiveShadow = true;
+  redMesh.userData.noCollision = true;
+  whiteMesh.userData.noCollision = true;
   target.add(redMesh, whiteMesh);
 
   // 3. Glowing roadside Cat's-Eye reflectors (identical colors/emissive to worldBuilder.ts)
@@ -519,6 +523,8 @@ function buildCircuitRoadDetails(circuit: CircuitData, theme: LevelTheme, target
   }
   leftCatMesh.instanceMatrix.needsUpdate = true;
   rightCatMesh.instanceMatrix.needsUpdate = true;
+  leftCatMesh.userData.noCollision = true;
+  rightCatMesh.userData.noCollision = true;
   target.add(leftCatMesh, rightCatMesh);
 
   // 4. Metallic Highway Guardrails with reflectors on City & Mountain circuits
@@ -559,6 +565,7 @@ function buildCircuitRoadDetails(circuit: CircuitData, theme: LevelTheme, target
     beamMesh.instanceMatrix.needsUpdate = true;
     postMesh.instanceMatrix.needsUpdate = true;
     reflMesh.instanceMatrix.needsUpdate = true;
+    reflMesh.userData.noCollision = true;
     target.add(beamMesh, postMesh, reflMesh);
   }
 }
@@ -647,6 +654,7 @@ export function buildCircuitWorld(levelIndex: number, targetEnvironment: THREE.G
     }),
   );
   ground.receiveShadow = true;
+  ground.userData.noCollision = true;
   targetEnvironment.add(ground);
 
   const isWetRoad = theme.detail === 'city' || theme.detail === 'amazon';
@@ -677,11 +685,13 @@ export function buildCircuitWorld(levelIndex: number, targetEnvironment: THREE.G
 
   // getRoadTexture already has texture.repeat.y = ~60 baked in, so UVs span ~2 repeats per lap
   const uvRepeats = Math.max(1, Math.round(circuit.totalLength / 900));
-  targetEnvironment.add(createClosedRibbon(circuit, 0, circuit.halfWidth * 2, 0.08, roadMat, uvRepeats));
+  const circuitRoad = createClosedRibbon(circuit, 0, circuit.halfWidth * 2, 0.08, roadMat, uvRepeats);
+  circuitRoad.userData.noCollision = true;
+  targetEnvironment.add(circuitRoad);
   for (const side of [-1, 1] as const) {
-    targetEnvironment.add(
-      createClosedRibbon(circuit, side * (circuit.halfWidth - 0.5), 0.22, 0.11, lineMat, uvRepeats),
-    );
+    const edgeRibbon = createClosedRibbon(circuit, side * (circuit.halfWidth - 0.5), 0.22, 0.11, lineMat, uvRepeats);
+    edgeRibbon.userData.noCollision = true;
+    targetEnvironment.add(edgeRibbon);
   }
 
   buildCircuitRoadDetails(circuit, theme, targetEnvironment);
@@ -720,5 +730,6 @@ export function buildCircuitWorld(levelIndex: number, targetEnvironment: THREE.G
       break;
   }
 
+  buildEnvironmentColliders(targetEnvironment, (x, z) => circuitTerrainHeight(circuit, x, z));
   return circuit;
 }
