@@ -2550,6 +2550,40 @@ export class RacingGame {
         car.group.position.z = clamp(car.group.position.z, -maxArena, maxArena);
         car.speed *= 0.6;
       }
+
+      // Physical circuit guardrails on City & Mountain circuits: block outward exits,
+      // but allow re-entry if the car jumped over the guardrail from a ramp.
+      const currentDetail = LEVELS[this.levelIndex].detail;
+      if ((currentDetail === 'city' || currentDetail === 'mountain') && car.airHeight < 1.2) {
+        const railLimit = this.activeCircuit.halfWidth + 0.15;
+        const proj = projectOntoCircuit(this.activeCircuit, car.group.position.x, car.group.position.z);
+        const absOff = Math.abs(proj.lateralOffset);
+        if (absOff > railLimit && absOff < railLimit + 8) {
+          const prevProj = projectOntoCircuit(
+            this.activeCircuit,
+            this.previousPlayerPosition.x,
+            this.previousPlayerPosition.z,
+          );
+          const prevAbsOff = Math.abs(prevProj.lateralOffset);
+          if (prevAbsOff <= railLimit + 0.6 || absOff > prevAbsOff) {
+            const clampedPt = circuitPointAt(
+              this.activeCircuit,
+              proj.s,
+              Math.sign(proj.lateralOffset) * railLimit,
+            );
+            car.group.position.x = clampedPt.pos.x;
+            car.group.position.z = clampedPt.pos.z;
+            if (car.collisionCooldown <= 0 && Math.abs(car.speed) > 4) {
+              car.speed *= 0.88;
+              car.collisionCooldown = 0.35;
+              this.collisionTimer = 0.35;
+              this.cameraShake = Math.min(1, this.cameraShake + 0.22);
+              this.audio.playCollisionSound();
+              this.spawnCollisionParticles(car.group.position.clone());
+            }
+          }
+        }
+      }
     } else {
       const centerX = roadCenterX(car.group.position.z);
       const maxLateral = forkSpread(car.group.position.z) + 85;
@@ -2557,6 +2591,7 @@ export class RacingGame {
       if (Math.abs(car.group.position.x - centerX) >= maxLateral) car.speed *= 0.5;
 
       // Physical highway guardrails on City & Mountain winding/elevated stretches.
+      // Allow re-entry if the car jumped over the guardrail from a ramp.
       const currentDetail = LEVELS[this.levelIndex].detail;
       if (
         (currentDetail === 'city' || currentDetail === 'mountain') &&
@@ -2566,7 +2601,12 @@ export class RacingGame {
       ) {
         const railLimit = ROAD_HALF_WIDTH + 0.15;
         const offsetX = car.group.position.x - centerX;
-        if (Math.abs(offsetX) > railLimit) {
+        const prevCenterX = roadCenterX(this.previousPlayerPosition.z);
+        const prevOffsetX = this.previousPlayerPosition.x - prevCenterX;
+        if (
+          Math.abs(offsetX) > railLimit &&
+          (Math.abs(prevOffsetX) <= railLimit + 0.6 || Math.abs(offsetX) > Math.abs(prevOffsetX))
+        ) {
           car.group.position.x = centerX + Math.sign(offsetX) * railLimit;
           if (car.collisionCooldown <= 0 && Math.abs(car.speed) > 4) {
             car.speed *= 0.88;

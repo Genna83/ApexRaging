@@ -565,6 +565,8 @@ function buildCircuitRoadDetails(circuit: CircuitData, theme: LevelTheme, target
     beamMesh.instanceMatrix.needsUpdate = true;
     postMesh.instanceMatrix.needsUpdate = true;
     reflMesh.instanceMatrix.needsUpdate = true;
+    beamMesh.userData.noCollision = true;
+    postMesh.userData.noCollision = true;
     reflMesh.userData.noCollision = true;
     target.add(beamMesh, postMesh, reflMesh);
   }

@@ -155,6 +155,8 @@ function addHighwayGuardrails(target: THREE.Group, theme: LevelTheme) {
   beamMesh.instanceMatrix.needsUpdate = true;
   postMesh.instanceMatrix.needsUpdate = true;
   reflectorMesh.instanceMatrix.needsUpdate = true;
+  beamMesh.userData.noCollision = true;
+  postMesh.userData.noCollision = true;
   reflectorMesh.userData.noCollision = true;
   target.add(beamMesh, postMesh, reflectorMesh);
 }
