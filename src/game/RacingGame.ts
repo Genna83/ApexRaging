@@ -145,6 +145,7 @@ export class RacingGame {
   private playerBestLapMs: number | null = null;
   private fastestLapMs: number | null = null;
   private fastestLapHolder: string | null = null;
+  private frozenRunTimeMs: number | null = null;
   private raceTotalLaps = DEFAULT_RACE_LAPS;
   private raceDifficulty: RaceDifficulty = 'normal';
   private isChampionship = false;
@@ -2089,6 +2090,7 @@ export class RacingGame {
     this.playerBestLapMs = null;
     this.fastestLapMs = null;
     this.fastestLapHolder = null;
+    this.frozenRunTimeMs = null;
     this.raceStandingsCache = [];
     this.lastGateTime = '00:00.000';
     this.lapTimes = [];
@@ -4375,6 +4377,10 @@ export class RacingGame {
       !this.isCircuitMode() &&
       zPos > 0 &&
       zPos < 145;
+    if ((this.finished || this.gameOver) && this.frozenRunTimeMs === null) {
+      this.frozenRunTimeMs = Math.max(0, Math.round(performance.now() - this.runStart));
+    }
+    const effectiveRunMs = this.frozenRunTimeMs ?? Math.max(0, Math.round(performance.now() - this.runStart));
     const position = this.gameMode === 'race' ? this.computeRacePosition() : 1;
     const lightStep = this.raceCountdown > 0 ? Math.ceil(this.raceCountdown / 0.8) : 0;
     const { gapAhead, gapBehind } = this.computeRaceGaps();
@@ -4391,9 +4397,11 @@ export class RacingGame {
       raceCountdown: lightStep,
       sharpTurn: this.computeSharpTurn(),
       time:
-        this.raceCountdown > 0 || (this.gameMode === 'time_attack' && !this.timeAttackArmed)
-          ? '00:00.000'
-          : this.formatTime((performance.now() - this.lapStart) / 1000),
+        this.finished || this.gameOver
+          ? this.lastGateTime
+          : this.raceCountdown > 0 || (this.gameMode === 'time_attack' && !this.timeAttackArmed)
+            ? '00:00.000'
+            : this.formatTime((performance.now() - this.lapStart) / 1000),
       collision: this.collisionTimer > 0,
       mode: this.mode,
       sound: this.audio.soundOn,
@@ -4418,7 +4426,7 @@ export class RacingGame {
       canBoost: this.carModelIndex >= 3,
       boostCharge: Math.round(this.boostCharge),
       maxSpeed: this.playerMaxSpeed,
-      runTimeMs: Math.max(0, Math.round(performance.now() - this.runStart)),
+      runTimeMs: effectiveRunMs,
       activePowerUp: this.turboTimer > 0 ? 'turbo' : this.ghostPowerTimer > 0 ? 'ghost' : null,
       powerUpRemaining: Math.max(this.turboTimer, this.ghostPowerTimer),
       missileAmmo: this.missileAmmo,
