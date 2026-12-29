@@ -386,7 +386,7 @@ export function buildAntarcticaBiome(target: THREE.Group, random: () => number) 
     target.add(penguin);
     anim.waddle!.push({ obj: penguin, phase: i * 0.9 });
     if (i % 3 === 0) {
-      registerAmbientSound(target, { kind: 'animal', object: penguin, maxDist: 45 });
+      registerAmbientSound(target, { kind: 'animal', object: penguin, maxDist: 65 });
     }
   }
 

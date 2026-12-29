@@ -203,7 +203,7 @@ export function addDeerOrFawn(
   markDynamic(g);
   target.add(g);
   getAnimState(target).animals.push({ group: g, head: headPivot, baseY, phase: x * 0.13 + z * 0.07, mode: 'graze' });
-  registerAmbientSound(target, { kind: 'animal', object: g, maxDist: 55 });
+  registerAmbientSound(target, { kind: 'animal', object: g, maxDist: 75 });
 }
 
 /** Sculpted Brown Bear (Forest/Mountain) or Polar Bear (Antarctica). */
@@ -254,7 +254,7 @@ export function addBear(target: THREE.Group, x: number, z: number, yaw: number, 
   markDynamic(g);
   target.add(g);
   getAnimState(target).animals.push({ group: g, head: headPivot, baseY, phase: x * 0.1 + z * 0.1, mode: 'sway' });
-  registerAmbientSound(target, { kind: 'animal', object: g, maxDist: 55 });
+  registerAmbientSound(target, { kind: 'animal', object: g, maxDist: 75 });
 }
 
 /** Sculpted Timber Wolf (Forest & Mountain). */
@@ -303,7 +303,7 @@ export function addWolf(target: THREE.Group, x: number, z: number, yaw: number) 
   markDynamic(g);
   target.add(g);
   getAnimState(target).animals.push({ group: g, head: headPivot, tail, baseY, phase: x * 0.17, mode: 'wag' });
-  registerAmbientSound(target, { kind: 'animal', object: g, maxDist: 55 });
+  registerAmbientSound(target, { kind: 'animal', object: g, maxDist: 75 });
 }
 
 /** Sculpted Desert Camel with curved neck & hump. */
@@ -351,7 +351,7 @@ export function addCamel(target: THREE.Group, x: number, z: number, yaw: number)
   markDynamic(g);
   target.add(g);
   getAnimState(target).animals.push({ group: g, head: headPivot, baseY, phase: z * 0.05, mode: 'sway' });
-  registerAmbientSound(target, { kind: 'animal', object: g, maxDist: 55 });
+  registerAmbientSound(target, { kind: 'animal', object: g, maxDist: 75 });
 }
 
 /** Friendly Dog (wagging tail!) or Cat (swishing curved tail!) for City parks & Forest cabins. */
@@ -409,7 +409,7 @@ export function addPet(target: THREE.Group, x: number, z: number, yaw: number, p
   markDynamic(g);
   target.add(g);
   getAnimState(target).animals.push({ group: g, head, tail, baseY, phase: x * 0.23, mode: 'wag' });
-  registerAmbientSound(target, { kind: 'animal', object: g, maxDist: 55 });
+  registerAmbientSound(target, { kind: 'animal', object: g, maxDist: 75 });
 }
 
 /**
@@ -1290,7 +1290,7 @@ export function addExpressTrain(
     phase: 0,
   });
   if (cars[0]) {
-    registerAmbientSound(target, { kind: 'train', object: cars[0], maxDist: 165 });
+    registerAmbientSound(target, { kind: 'train', object: cars[0], maxDist: 210 });
   }
 }
 
@@ -1337,7 +1337,7 @@ export function addAirplane(
   markDynamic(g);
   target.add(g);
   getAnimState(target).planes.push({ group: g, baseX, baseY, startZ: 880, endZ: -420, speed, phase });
-  registerAmbientSound(target, { kind: 'airplane', object: g, maxDist: 220 });
+  registerAmbientSound(target, { kind: 'airplane', object: g, maxDist: 280 });
 }
 
 /** Orbiting Gold-Foil Space Satellite with blue solar wings & telemetry dish (Moon & Mars). */

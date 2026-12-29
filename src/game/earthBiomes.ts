@@ -859,7 +859,7 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
     rig.add(beam);
     anim.rockX!.push({ obj: beam, amp: 0.32, speed: 1.6, phase: pj.z * 0.02 });
     target.add(rig);
-    registerAmbientSound(target, { kind: 'pumpjack', object: rig, maxDist: 110 });
+    registerAmbientSound(target, { kind: 'pumpjack', object: rig, maxDist: 145 });
   }
 
   // --- Animated Hot Air Balloons floating high in the sunset sky (with glowing burner!) ---
@@ -1474,7 +1474,7 @@ export function buildCityBiome(target: THREE.Group, random: () => number) {
       phase: 0,
       angleY: yaw,
     });
-    registerAmbientSound(target, { kind: 'metro', object: train, maxDist: 150 });
+    registerAmbientSound(target, { kind: 'metro', object: train, maxDist: 185 });
   }
 
   // --- 7 Animated Flying Cyber-Traffic Drones weaving between skyscrapers (fixed forward orientation!) ---

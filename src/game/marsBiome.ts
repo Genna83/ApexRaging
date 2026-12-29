@@ -553,7 +553,7 @@ export function buildMarsBiome(target: THREE.Group, random: () => number) {
     }
 
     target.add(pad);
-    registerAmbientSound(target, { kind: 'rocket', object: pad, maxDist: 185 });
+    registerAmbientSound(target, { kind: 'rocket', object: pad, maxDist: 230 });
   }
 
   // --- 9. Rotating Comms Radar Towers ---
