@@ -35,10 +35,20 @@ export interface BadgeDef {
 export const BADGE_DEFS: BadgeDef[] = [
   { id: 'first_missile', icon: '🚀', title: 'Cecchino', desc: 'Colpisci un’auto con un missile' },
   { id: 'near_miss_3', icon: '⚡', title: 'Pelo nell’Uovo', desc: '3 sfioramenti in una sola gara' },
-  { id: 'speed_300', icon: '💨', title: 'Oltre 300 km/h', desc: 'Supera i 300 km/h in pista' },
+  { id: 'speed_300', icon: '💨', title: 'Oltre 250 km/h', desc: 'Supera i 250 km/h in pista (ERS o Turbo)' },
   { id: 'sphinx_visitor', icon: '🐪', title: 'Re della Sfinge', desc: 'Raggiungi il Deserto' },
   { id: 'mars_lander', icon: '🪐', title: 'Pioniere Marziano', desc: 'Raggiungi Marte' },
   { id: 'f1_winner', icon: '🏆', title: 'Campione F1', desc: 'Completa Sfida Evoluzione' },
+];
+
+const DAILY_HIGH_TIER_COMBOS: { levelIndex: number; carIndex: number; tag: string }[] = [
+  { levelIndex: 7, carIndex: 5, tag: 'F1 su Marte · 0.5G' },
+  { levelIndex: 2, carIndex: 3, tag: 'Cabrio sul Passo Montano' },
+  { levelIndex: 6, carIndex: 4, tag: 'Sportiva sulla Luna · 0.28G' },
+  { levelIndex: 3, carIndex: 5, tag: 'F1 Notturna in Città' },
+  { levelIndex: 4, carIndex: 4, tag: 'Sportiva su Ghiaccio Antartico' },
+  { levelIndex: 5, carIndex: 3, tag: 'Cabrio in Amazzonia' },
+  { levelIndex: 1, carIndex: 5, tag: 'F1 tra le Dune del Deserto' },
 ];
 
 export function getDailyChallenge() {
@@ -48,12 +58,12 @@ export function getDailyChallenge() {
   for (let i = 0; i < key.length; i += 1) {
     hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
   }
-  const levelIndex = hash % 8;
-  const carIndex = Math.floor(hash / 8) % 6;
+  const combo = DAILY_HIGH_TIER_COMBOS[hash % DAILY_HIGH_TIER_COMBOS.length];
   return {
     dateLabel: `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}`,
-    levelIndex,
-    carIndex,
+    levelIndex: combo.levelIndex,
+    carIndex: combo.carIndex,
+    tag: combo.tag,
   };
 }
 
@@ -167,6 +177,65 @@ export async function saveRunRecord(params: {
   );
 
   return { saved: !error, error };
+}
+
+export type GhostSample = [number, number, number, number];
+
+export async function fetchOpponentGhostTrack(
+  userId: string,
+  levelIndex: number,
+  carIndex: number,
+): Promise<GhostSample[] | null> {
+  try {
+    const { data, error } = await supabase
+      .from('ghost_tracks')
+      .select('ghost_data')
+      .eq('user_id', userId)
+      .eq('level_index', levelIndex)
+      .eq('car_index', carIndex)
+      .maybeSingle();
+    if (error || !data || !Array.isArray(data.ghost_data)) return null;
+    return data.ghost_data as GhostSample[];
+  } catch {
+    return null;
+  }
+}
+
+export async function saveGhostTrack(
+  user: User,
+  levelIndex: number,
+  carIndex: number,
+  bestTimeMs: number,
+  ghost: GhostSample[],
+) {
+  if (!ghost || ghost.length < 2) return;
+  try {
+    // Downsample to at most 180 points to keep payload tiny.
+    const step = Math.max(1, Math.floor(ghost.length / 180));
+    const compact = ghost.filter((_, idx) => idx % step === 0 || idx === ghost.length - 1);
+    await supabase.from('ghost_tracks').upsert(
+      {
+        user_id: user.id,
+        level_index: levelIndex,
+        car_index: carIndex,
+        best_time_ms: Math.round(bestTimeMs),
+        ghost_data: compact,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id,level_index,car_index' },
+    );
+  } catch {
+    // Optional table: ignore if not provisioned yet.
+  }
+}
+
+export function pickNextRival(entries: LeaderboardEntry[], currentUserId?: string | null): LeaderboardEntry | null {
+  if (!entries.length) return null;
+  if (!currentUserId) return entries[0];
+  const myIndex = entries.findIndex((e) => e.user_id === currentUserId);
+  if (myIndex > 0) return entries[myIndex - 1];
+  if (myIndex === 0) return entries.length > 1 ? entries[1] : null;
+  return entries[entries.length - 1];
 }
 
 export async function fetchWorldTop20(gameMode: GameMode): Promise<LeaderboardEntry[]> {

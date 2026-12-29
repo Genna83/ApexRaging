@@ -402,8 +402,8 @@ export function createLowDetailCar(color: number, modelIndex: number): RaceCar {
   const taillight = getAiCarMaterial('ai:taillight', () => new THREE.MeshStandardMaterial({
     color: 0xff3b30,
     emissive: 0xff1808,
-    emissiveIntensity: 1.2,
-    roughness: 0.25,
+    emissiveIntensity: 2.0,
+    roughness: 0.22,
   }));
   const tire = getAiCarMaterial('ai:tire', () => new THREE.MeshStandardMaterial({
     color: 0x111418,

@@ -229,7 +229,11 @@ function addRoadsideCatEyes(target: THREE.Group, theme: LevelTheme) {
  * Adds organic height & noise vertex-color tinting to the terrain mesh, smoothly fading
  * back to the biome's exact base tint near tile seams so transitions are completely invisible!
  */
-function applyTerrainVertexTint(geometry: THREE.PlaneGeometry, detail: LevelTheme['detail']) {
+export function applyTerrainVertexTint(
+  geometry: THREE.PlaneGeometry,
+  detail: LevelTheme['detail'],
+  isClosedCircuit = false,
+) {
   const positions = geometry.attributes.position;
   const colors = new Float32Array(positions.count * 3);
   const baseTint = new THREE.Color(getTerrainBaseTintHex(detail));
@@ -269,9 +273,10 @@ function applyTerrainVertexTint(geometry: THREE.PlaneGeometry, detail: LevelThem
     const y = positions.getY(i);
     const z = positions.getZ(i);
     // Fade variation to 0 near tile seams (z < -220 or z > 720) so it matches transition strips seamlessly!
-    const seamBlend =
-      THREE.MathUtils.smoothstep(z, -240, -140) *
-      (1 - THREE.MathUtils.smoothstep(z, 680, 780));
+    const seamBlend = isClosedCircuit
+      ? 1
+      : THREE.MathUtils.smoothstep(z, -240, -140) *
+        (1 - THREE.MathUtils.smoothstep(z, 680, 780));
     const hT = THREE.MathUtils.clamp((y + 0.55) / 11.0, 0, 1) * seamBlend;
     const noise = (0.5 + 0.5 * Math.sin(x * 0.045 + z * 0.032) * Math.cos(x * 0.021 - z * 0.051)) * seamBlend;
     tmp.copy(baseTint).lerp(highTint, hT);

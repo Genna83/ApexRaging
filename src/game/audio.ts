@@ -22,6 +22,8 @@ export interface AudioFrameState {
   slipstreamActive: boolean;
   urgentCountdown: boolean;
   gameOverOrFinished: boolean;
+  transitionToLevelIndex?: number | null;
+  transitionProgress?: number;
 }
 
 interface TrackPattern {
@@ -135,6 +137,10 @@ export class AudioEngine {
   private driftSquealOsc: OscillatorNode | null = null;
   private driftSquealGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
+  private musicFilter: BiquadFilterNode | null = null;
+  private musicDuckUntil = 0;
+  private musicDuckLevel = 1;
+  private lastLevelIndex = -1;
   private musicStepIndex = 0;
   private musicBarIndex = 0;
   private nextMusicStepTime = 0;
@@ -367,10 +373,17 @@ export class AudioEngine {
     this.driftSquealOsc = driftSquealOsc;
     this.driftSquealGain = driftSquealGain;
 
-    // Clean music bus (no continuous droning pad oscillators!)
+    // Clean music bus with dynamic lowpass filter (opens with speed/gear/nitro)
+    const musicFilter = context.createBiquadFilter();
+    musicFilter.type = 'lowpass';
+    musicFilter.frequency.value = 2400;
+    musicFilter.Q.value = 0.85;
+    musicFilter.connect(master);
+    this.musicFilter = musicFilter;
+
     const musicGain = context.createGain();
     musicGain.gain.value = this.soundOn ? 0.52 : 0;
-    musicGain.connect(master);
+    musicGain.connect(musicFilter);
     this.musicGain = musicGain;
 
     this.nextBirdTime = context.currentTime + 3;
@@ -398,7 +411,8 @@ export class AudioEngine {
     const speedRatio = clamp(Math.abs(state.speed) / maxSpeed, 0, 1);
     const activeRace = state.started && !state.gameOverOrFinished;
 
-    this.updateMusic(context, now, activeRace, speedRatio, state.urgentCountdown);
+    const isMoon = LEVELS[state.levelIndex]?.detail === 'moon';
+    this.updateMusic(context, now, activeRace, speedRatio, state.urgentCountdown, state.boostActive, isMoon);
     if (
       this.engineLayers.length < 5 ||
       !this.engineGain ||
@@ -437,7 +451,20 @@ export class AudioEngine {
       Math.sin(now * (18 + state.carModelIndex * 2)) * (0.8 + rpm * 1.4);
     const cockpit = state.cockpit;
     const biomeDetail = LEVELS[state.levelIndex].detail;
-    const isMoonVacuum = biomeDetail === 'moon';
+    const nextIdx =
+      state.transitionToLevelIndex !== undefined && state.transitionToLevelIndex !== null && state.transitionToLevelIndex >= 0
+        ? state.transitionToLevelIndex
+        : null;
+    const tBlend = nextIdx !== null ? clamp(state.transitionProgress ?? 0, 0, 1) : 0;
+    const curMoon = biomeDetail === 'moon' ? 1 : 0;
+    const nextMoon = nextIdx !== null && LEVELS[nextIdx]?.detail === 'moon' ? 1 : 0;
+    const moonBlend = curMoon + (nextMoon - curMoon) * tBlend;
+    const isMoonVacuum = moonBlend > 0.5;
+
+    if (this.lastLevelIndex !== -1 && this.lastLevelIndex !== state.levelIndex) {
+      this.playBiomePortalSound(biomeDetail === 'moon');
+    }
+    this.lastLevelIndex = state.levelIndex;
 
     this.engineLayers.forEach((layer) => {
       const waveform = layer.kind === 'primary'
@@ -459,7 +486,7 @@ export class AudioEngine {
     this.engineLfoGain.gain.setTargetAtTime(0.1 + rpm * 0.09, now, 0.08);
     this.enginePulseGain.gain.setTargetAtTime(0.85, now, 0.1);
 
-    const spaceMuffle = isMoonVacuum ? 0.42 : 1;
+    const spaceMuffle = 1 - moonBlend * 0.58;
     this.engineFilter.frequency.setTargetAtTime(
       (profile.filter * (cockpit ? 0.55 : 1) +
         rpm * profile.filterRange * (cockpit ? 0.35 : 2.2) +
@@ -495,13 +522,16 @@ export class AudioEngine {
       );
     }
     if (this.ambientGain && this.ambientFilter) {
-      const biomeWind = LEVELS[state.levelIndex].physics.ambientWind;
+      const curWind = LEVELS[state.levelIndex].physics.ambientWind;
+      const nextWind = nextIdx !== null && LEVELS[nextIdx] ? LEVELS[nextIdx].physics.ambientWind : curWind;
+      const biomeWind = curWind + (nextWind - curWind) * tBlend;
       const slipBoost = state.slipstreamActive ? 1.35 : 1;
       const windVolume = this.soundOn
         ? ((cockpit ? 0.015 : 0.025) + speedRatio * 0.09) * biomeWind * slipBoost
         : 0;
-      this.ambientGain.gain.setTargetAtTime(windVolume, now, 0.25);
-      this.ambientFilter.frequency.setTargetAtTime(350 + speedRatio * 1200, now, 0.25);
+      const windCutoff = (350 + speedRatio * 1200) * (1 - moonBlend * 0.65);
+      this.ambientGain.gain.setTargetAtTime(windVolume, now, 0.14);
+      this.ambientFilter.frequency.setTargetAtTime(Math.max(140, windCutoff), now, 0.14);
     }
     if (this.driftNoiseFilter && this.driftNoiseGain && this.driftSquealOsc && this.driftSquealGain) {
       const slideIntensity = clamp(Math.max(state.driftIntensity, state.spinning ? 0.85 : 0), 0, 1);
@@ -527,11 +557,24 @@ export class AudioEngine {
     activeRace: boolean,
     speedRatio: number,
     urgentCountdown: boolean,
+    boostActive: boolean,
+    isMoonVacuum: boolean,
   ) {
     if (!this.musicGain) return;
     const musicEnabled = this.soundOn && this.musicTrack !== 'off';
-    const targetGain = musicEnabled ? (activeRace ? 0.46 : 0.58) : 0;
-    this.musicGain.gain.setTargetAtTime(targetGain, now, 0.12);
+    const duckMult = now < this.musicDuckUntil ? this.musicDuckLevel : 1;
+    const targetGain = musicEnabled ? (activeRace ? 0.46 : 0.58) * duckMult : 0;
+    this.musicGain.gain.setTargetAtTime(targetGain, now, 0.08);
+    if (this.musicFilter) {
+      const baseCutoff = !activeRace ? 2400 : 1200 + speedRatio * 5200;
+      const targetCutoff = boostActive
+        ? 11500
+        : isMoonVacuum
+          ? Math.max(780, baseCutoff * 0.62)
+          : baseCutoff;
+      this.musicFilter.frequency.setTargetAtTime(targetCutoff, now, 0.08);
+      this.musicFilter.Q.setTargetAtTime(boostActive ? 1.6 : 0.85, now, 0.08);
+    }
     if (!musicEnabled) return;
 
     const pattern = TRACK_PATTERNS[this.musicTrack as Exclude<MusicTrackId, 'off'>];
@@ -1020,6 +1063,40 @@ export class AudioEngine {
       noise.start(now);
       noise.stop(now + 0.5);
     }
+  }
+
+  duckMusic(level = 0.42, durationSec = 0.28) {
+    const context = this.audioContext;
+    if (!context || !this.musicGain || !this.soundOn || this.musicTrack === 'off') return;
+    const now = context.currentTime;
+    this.musicDuckLevel = level;
+    this.musicDuckUntil = Math.max(this.musicDuckUntil, now + durationSec);
+    this.musicGain.gain.setTargetAtTime(0.46 * level, now, 0.02);
+  }
+
+  private playBiomePortalSound(toMoon: boolean) {
+    const context = this.audioContext;
+    const master = this.masterGain;
+    if (!context || !master || !this.soundOn) return;
+    const now = context.currentTime;
+    const osc = context.createOscillator();
+    const filter = context.createBiquadFilter();
+    const gain = context.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(toMoon ? 520 : 190, now);
+    osc.frequency.exponentialRampToValueAtTime(toMoon ? 95 : 540, now + 0.42);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(toMoon ? 1400 : 2800, now);
+    filter.frequency.exponentialRampToValueAtTime(toMoon ? 220 : 3600, now + 0.42);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.06);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.46);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(master);
+    this.autoDisconnect(osc, gain);
+    osc.start(now);
+    osc.stop(now + 0.48);
   }
 
   playNearMissSound() {

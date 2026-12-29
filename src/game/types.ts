@@ -24,6 +24,7 @@ export interface StartOptions {
 }
 
 export interface MinimapState {
+  isCircuit: boolean;
   playerX: number;
   playerZ: number;
   playerHeading: number;
@@ -63,8 +64,10 @@ export interface HudState {
   abilityName: string;
   abilityDesc: string;
   abilityActive: boolean;
+  canBoost: boolean;
   boostCharge: number;
   maxSpeed: number;
+  runTimeMs: number;
   activePowerUp: PowerUpType | null;
   powerUpRemaining: number;
   missileAmmo: number;
@@ -74,6 +77,14 @@ export interface HudState {
   gameOver: boolean;
   finished: boolean;
   notice: string;
+  qualityTier?: 'high' | 'low';
+  edgeFlash?: 'cyan' | 'gold' | 'red' | null;
+  edgeFlashId?: number;
+  comboCount?: number;
+  comboMultiplier?: number;
+  comboProgress?: number;
+  comboLabel?: string;
+  opponentGhostName?: string | null;
   minimap: MinimapState;
 }
 
@@ -202,7 +213,7 @@ export const CAR_MODELS = [
   {
     name: 'AUTO SPORTIVA', color: 0xe84a3c, maxSpeed: 200,
     abilityName: 'NEAR MISS',
-    abilityDesc: 'Sfiora il traffico ad alta velocità: +1s timer e carica turbo',
+    abilityDesc: 'Raggio sfioramento ampliato: +1s timer in Evoluzione e +35% carica turbo',
     engine: { base: 68, range: 260, harmonic: 3, waveform: 'sawtooth' as OscillatorType, subWaveform: 'square' as OscillatorType, harmonicWaveform: 'sawtooth' as OscillatorType, filter: 1100, filterRange: 2100, volume: 0.25, noise: 0.035 },
   },
   {

@@ -11,7 +11,25 @@ import {
   TRANSITION_ZONE_START,
 } from './types';
 
+export interface RoadCircuitBridge {
+  halfWidth: number;
+  totalLength: number;
+  outerSide: 1 | -1;
+  pointAtZ(z: number, lane?: number): { pos: THREE.Vector3; heading: number; pitch: number };
+  sidePointAtZ(z: number, side: number, distance: number): THREE.Vector3;
+  terrainHeightAt(x: number, z: number): number;
+}
+
 let activeRoadLevelIndex = 0;
+let activeRoadCircuit: RoadCircuitBridge | null = null;
+
+export function setActiveRoadCircuit(bridge: RoadCircuitBridge | null) {
+  activeRoadCircuit = bridge;
+}
+
+export function getActiveRoadCircuit() {
+  return activeRoadCircuit;
+}
 
 export function getActiveRoadLevelIndex() {
   return activeRoadLevelIndex;
@@ -62,6 +80,7 @@ export function forkIslandHalfWidth(z: number) {
  * meet cleanly at y = 0 with zero seams.
  */
 export function roadElevation(z: number, levelIndex = activeRoadLevelIndex) {
+  if (activeRoadCircuit) return activeRoadCircuit.pointAtZ(z, 0).pos.y;
   const envelope =
     THREE.MathUtils.smoothstep(z, 80, 200) * (1 - THREE.MathUtils.smoothstep(z, 620, 740));
   if (envelope <= 0.0001) return 0;
@@ -77,6 +96,7 @@ export function roadElevation(z: number, levelIndex = activeRoadLevelIndex) {
  * Positive pitch = climbing uphill, negative pitch = descending downhill.
  */
 export function roadSlopePitch(z: number, levelIndex = activeRoadLevelIndex) {
+  if (activeRoadCircuit) return activeRoadCircuit.pointAtZ(z, 0).pitch;
   const yAhead = roadElevation(z - 1, levelIndex);
   const yBehind = roadElevation(z + 1, levelIndex);
   return Math.atan2(yAhead - yBehind, 2);
@@ -94,11 +114,16 @@ export function roadCenterX(z: number, levelIndex = activeRoadLevelIndex) {
 }
 
 export function roadHeading(z: number, levelIndex = activeRoadLevelIndex) {
+  if (activeRoadCircuit) return activeRoadCircuit.pointAtZ(z, 0).heading;
   const dx = roadCenterX(z + 0.5, levelIndex) - roadCenterX(z - 0.5, levelIndex);
   return Math.atan2(dx, 1);
 }
 
 export function roadPoint(z: number, lane = 0, levelIndex = activeRoadLevelIndex) {
+  if (activeRoadCircuit) {
+    const pt = activeRoadCircuit.pointAtZ(z, lane);
+    return new THREE.Vector3(pt.pos.x, pt.pos.y + 0.08, pt.pos.z);
+  }
   const heading = roadHeading(z, levelIndex);
   const centerX = roadCenterX(z, levelIndex);
   const elev = roadElevation(z, levelIndex);
@@ -110,6 +135,7 @@ export function forkBranchCenterX(z: number, side: -1 | 1, levelIndex = activeRo
 }
 
 export function forkBranchHeading(z: number, side: -1 | 1, levelIndex = activeRoadLevelIndex) {
+  if (activeRoadCircuit) return activeRoadCircuit.pointAtZ(z, 0).heading;
   const dx = forkBranchCenterX(z + 0.5, side, levelIndex) - forkBranchCenterX(z - 0.5, side, levelIndex);
   return Math.atan2(dx, 1);
 }
@@ -122,6 +148,7 @@ export function forkBranchPoint(z: number, side: -1 | 1, lane = 0, levelIndex = 
 }
 
 export function roadSidePoint(z: number, side: number, distance: number, levelIndex = activeRoadLevelIndex) {
+  if (activeRoadCircuit) return activeRoadCircuit.sidePointAtZ(z, side, distance);
   const extraSpread = forkSpread(z);
   const halfW = forkBranchHalfWidth(z);
   return roadPoint(z, side * (extraSpread + halfW + distance), levelIndex);
@@ -507,6 +534,7 @@ export function scatterTransitionProps(
 }
 
 export function terrainHeight(x: number, z: number) {
+  if (activeRoadCircuit) return activeRoadCircuit.terrainHeightAt(x, z);
   const outerEdge = forkSpread(z) + forkBranchHalfWidth(z);
   const roadDistance = Math.abs(x - roadCenterX(z));
   const baseElevation = roadElevation(z);

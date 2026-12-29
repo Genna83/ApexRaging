@@ -12,7 +12,7 @@ export function makeRoadHazard(type: RoadHazardType) {
     const stripeMat = new THREE.MeshStandardMaterial({
       color: 0x5ce1e6,
       emissive: 0x26b4bd,
-      emissiveIntensity: 1.5,
+      emissiveIntensity: 2.0,
       roughness: 0.25,
     });
     const deck = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.22, 5.4), rampMat);
@@ -104,9 +104,9 @@ export function makeRoadHazard(type: RoadHazardType) {
     const highlight = new THREE.Mesh(
       highlightGeometry,
       new THREE.MeshBasicMaterial({
-        color: type === 'ice' ? 0xffffff : 0xd5f3ff,
+        color: type === 'ice' ? 0xffffff : 0xe0f7ff,
         transparent: true,
-        opacity: type === 'ice' ? 0.38 : 0.24,
+        opacity: type === 'ice' ? 0.52 : 0.36,
         depthWrite: false,
       }),
     );

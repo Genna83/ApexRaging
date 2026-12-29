@@ -12,7 +12,7 @@ import {
 } from './biomeTextures';
 import { addFlickerPointLight, addGlowHalo, addPulsePointLight } from './lighting';
 import { groundedMinY } from './marsBiome';
-import { roadElevation, roadSidePoint, terrainHeight } from './road';
+import { getActiveRoadCircuit, roadElevation, roadSidePoint, terrainHeight } from './road';
 import { getSolarCellTexture } from './textures';
 
 export interface WorldPropAnimState {
@@ -1088,6 +1088,10 @@ export function addExpressTrain(
   zMax: number,
   liveryColor = 0xd93829,
 ) {
+  const activeCircuit = getActiveRoadCircuit();
+  if (activeCircuit) {
+    side = activeCircuit.outerSide;
+  }
   const railMat = new THREE.MeshStandardMaterial({ color: 0xa4b0bc, metalness: 0.9, roughness: 0.22 });
   const sleeperMat = new THREE.MeshStandardMaterial({ color: 0x4a3525, roughness: 0.9 });
   const ballastMat = new THREE.MeshStandardMaterial({ color: 0x5c554e, roughness: 0.96 });

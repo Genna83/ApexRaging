@@ -283,7 +283,9 @@ export function buildForestBiome(target: THREE.Group, random: () => number) {
   const mtns = new THREE.InstancedMesh(new THREE.ConeGeometry(28, 58, 6), mtnMat, 36);
   for (let i = 0; i < 36; i += 1) {
     const side = i % 2 === 0 ? 1 : -1;
-    pos.set(side * (160 + random() * 88), 4, -220 + random() * 960);
+    const z = -220 + random() * 960;
+    const pt = roadSidePoint(z, side, 128 + random() * 76);
+    pos.set(pt.x, terrainHeight(pt.x, pt.z) + 12, pt.z);
     rot.set(0, random() * Math.PI, 0);
     scl.set((18 + random() * 24) / 28, (36 + random() * 48) / 58, (18 + random() * 24) / 28);
     setInst(mtns, i, pos, rot, scl, dummy);
