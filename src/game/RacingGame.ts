@@ -544,7 +544,7 @@ export class RacingGame {
       if (!env || !md) continue;
       md.group.updateWorldMatrix(true, false);
       const local = md.group.worldToLocal(new THREE.Vector3(x, 0, z));
-      if (Math.abs(local.x) <= md.halfWidth && local.z <= 25.0 && local.z >= -57.5) {
+      if (Math.abs(local.x) <= md.halfWidth && local.z <= 30.0 && local.z >= -57.5) {
         const rampY =
           md.group.position.y +
           md.trackCenterY +
@@ -2369,20 +2369,27 @@ export class RacingGame {
       this.earthWarpTimer += dt;
       const t = clamp(this.earthWarpTimer / this.earthWarpDuration, 0, 1);
       const ease = t * t * (1.8 - 0.8 * t);
+      const prevPos = car.group.position.clone();
       car.group.position.lerpVectors(this.earthWarpStartPos, this.earthWarpEndPos, ease);
-      car.group.position.y += Math.sin(t * Math.PI) * 14;
-      car.heading = Math.atan2(
-        -(this.earthWarpEndPos.x - this.earthWarpStartPos.x),
-        -(this.earthWarpEndPos.z - this.earthWarpStartPos.z),
-      );
+      car.group.position.y += Math.sin(t * Math.PI) * 12;
+      const vel = car.group.position.clone().sub(prevPos);
+      const horiz = Math.hypot(vel.x, vel.z) || 1;
+      car.heading = Math.atan2(-vel.x, -vel.z);
+      car.group.rotation.order = 'YXZ';
       car.group.rotation.y = car.heading;
-      car.group.rotation.x = 0.42;
-      car.group.rotation.z = t < 0.65 ? (t / 0.65) * Math.PI * 2 : 0;
-      car.speed = (this.playerMaxSpeed / 3.6) * (1.4 + t * 0.8);
+      car.group.rotation.x = clamp(Math.atan2(vel.y, horiz), -0.35, 0.75);
+      car.group.rotation.z = 0;
+      car.exterior.rotation.set(0, 0, 0);
+      car.speed = (this.playerMaxSpeed / 3.6) * (1.45 + t * 0.75);
       this.turboTimer = 0.5;
       this.boostActive = true;
-      this.fovPunch = 14 * t;
-      if (Math.random() < 0.65) {
+      this.fovPunch = 12 * t;
+      if (t > 0.84 && this.edgeFlash !== 'cyan') {
+        this.edgeFlash = 'cyan';
+        this.edgeFlashTimer = 0.55;
+        this.edgeFlashId += 1;
+      }
+      if (Math.random() < 0.7) {
         this.spawnBoostFlame(car.group.position.clone(), car.heading);
       }
       if (t >= 1) {
@@ -3505,12 +3512,18 @@ export class RacingGame {
     this.massDriverLaunchCooldown = Math.max(0, this.massDriverLaunchCooldown - dt);
     const mdHit = this.getMassDriverLocal(car.group.position.x, car.group.position.z);
     if (mdHit && car.airHeight <= 0.35 && car.group.position.y >= mdHit.deckY - 2.2) {
+      // Gentle magnetic rail assist: smoothly aligns heading & centers car on the glowing ramp
       if (car.speed > 4) {
+        let dh = mdHit.heading - car.heading;
+        dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+        car.heading += dh * Math.min(1, dt * 6.5);
+        car.group.position.x -= Math.cos(mdHit.heading) * mdHit.localX * Math.min(1, dt * 4.5);
+        car.group.position.z += Math.sin(mdHit.heading) * mdHit.localX * Math.min(1, dt * 4.5);
         const maxBoosted = (this.playerMaxSpeed / 3.6) * 1.62;
-        car.speed = Math.min(maxBoosted, car.speed + 52 * dt);
+        car.speed = Math.min(maxBoosted, car.speed + 55 * dt);
         this.boostActive = true;
         if (this.noticeTimer <= 0) {
-          this.notice = '⚡ MASS DRIVER ATTIVO · ACCELERAZIONE!';
+          this.notice = '⚡ MASS DRIVER ATTIVO · AGGANCIO MAGNETICO!';
           this.noticeTimer = 0.8;
         }
       }
@@ -3521,7 +3534,11 @@ export class RacingGame {
         const chosenEarth = earthLevels[Math.floor(Math.random() * earthLevels.length)];
         this.earthWarpTargetLevel = chosenEarth;
         this.earthWarpStartPos.copy(car.group.position);
-        this.earthWarpEndPos.copy(mdHit.earthPos);
+        // Stop just outside Earth's 78m atmosphere halo so the camera never clips inside the Earth sphere
+        const toEarth = mdHit.earthPos.clone().sub(this.earthWarpStartPos);
+        const dist = toEarth.length();
+        const stopDist = Math.max(40, dist - 92);
+        this.earthWarpEndPos.copy(this.earthWarpStartPos).addScaledVector(toEarth.normalize(), stopDist);
         this.earthWarpTimer = 0.01;
         this.boostCharge = 100;
         this.spawnFirework();
@@ -3529,7 +3546,7 @@ export class RacingGame {
         this.audio.playBoostSound();
         this.triggerImpactFeedback('turbo', 0.3, 8.0, 0.85, 0.4);
         this.notice = `🌍 CATAPULTA VERSO LA TERRA · DESTINAZIONE: ${LEVELS[chosenEarth].name}!`;
-        this.noticeTimer = 2.8;
+        this.noticeTimer = 3.2;
       }
     }
     const isSuvCar = this.carModelIndex === 2;

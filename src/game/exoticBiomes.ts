@@ -1011,23 +1011,30 @@ export function buildMoonBiome(target: THREE.Group, random: () => number) {
 
   // --- Electromagnetic Mass-Driver Launch Track ascending toward Earth with pulsing cyan rings! ---
   {
-    const pt = roadSidePoint(300, 1, 20);
+    const pt = roadSidePoint(300, 1, 18);
     const md = new THREE.Group();
     md.position.set(pt.x, terrainHeight(pt.x, pt.z), pt.z);
     const earthPos = new THREE.Vector3(140, 175, -280);
     md.rotation.y = Math.atan2(-(earthPos.x - md.position.x), -(earthPos.z - md.position.z));
     md.userData.noCollision = true;
     // Wide, flat glowing approach apron so entering from the track is effortless
-    const apron = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.25, 22), sciFiMat);
-    apron.position.set(0, 0.12, 16);
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.25, 26), sciFiMat);
+    apron.position.set(0, 0.12, 18);
     apron.receiveShadow = true;
     md.add(apron);
-    const apronGlow = new THREE.Mesh(
-      new THREE.BoxGeometry(5.6, 0.06, 20),
-      new THREE.MeshStandardMaterial({ color: 0x5ce1e6, emissive: 0x2ecde0, emissiveIntensity: 1.4 }),
-    );
-    apronGlow.position.set(0, 0.26, 16);
+    const apronGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x5ce1e6,
+      emissive: 0x2ecde0,
+      emissiveIntensity: 1.6,
+    });
+    const apronGlow = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.06, 24), apronGlowMat);
+    apronGlow.position.set(0, 0.26, 18);
     md.add(apronGlow);
+    for (const bx of [-4.2, 4.2]) {
+      const pylon = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 5.5, 8), apronGlowMat);
+      pylon.position.set(bx, 2.75, 26);
+      md.add(pylon);
+    }
     const track = new THREE.Mesh(new THREE.BoxGeometry(5.4, 1.4, 72), sciFiMat);
     track.position.set(0, 15.0, -24);
     track.rotation.x = 0.42;
@@ -1054,7 +1061,7 @@ export function buildMoonBiome(target: THREE.Group, random: () => number) {
       group: md,
       trackCenterY: 15.0,
       trackCenterZ: -24,
-      halfWidth: 2.85,
+      halfWidth: 4.6,
       pitch: 0.42,
       earthPos: new THREE.Vector3(140, 175, -280),
     };
