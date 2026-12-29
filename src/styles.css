@@ -958,7 +958,7 @@ kbd {
 
 .mode-cards {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 10px;
   margin-bottom: 18px;
 }
@@ -1806,6 +1806,56 @@ kbd {
   animation: none;
 }
 
+.start-lights-hud {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  border-color: rgba(255, 77, 38, 0.72);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+.lights-row {
+  display: flex;
+  gap: 8px;
+}
+
+.start-light {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.start-light.red {
+  background: #ff3b24;
+  border-color: #ffd166;
+  box-shadow: 0 0 14px #ff3b24;
+}
+
+.start-lights-hud strong {
+  font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1;
+  color: #ffd166;
+}
+
+.sharp-turn-pill {
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(24, 16, 10, 0.84);
+  border: 1px solid #ffd166;
+  color: #ffd166;
+  font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  box-shadow: 0 4px 16px rgba(255, 209, 102, 0.25);
+}
+
 .combo-hud {
   min-width: 170px;
   padding: 7px 12px;
@@ -2163,7 +2213,57 @@ kbd {
     font-size: 13px;
   }
 
-  .combo-hud {
+  .start-lights-hud {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  border-color: rgba(255, 77, 38, 0.72);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+.lights-row {
+  display: flex;
+  gap: 8px;
+}
+
+.start-light {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.start-light.red {
+  background: #ff3b24;
+  border-color: #ffd166;
+  box-shadow: 0 0 14px #ff3b24;
+}
+
+.start-lights-hud strong {
+  font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1;
+  color: #ffd166;
+}
+
+.sharp-turn-pill {
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(24, 16, 10, 0.84);
+  border: 1px solid #ffd166;
+  color: #ffd166;
+  font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  box-shadow: 0 4px 16px rgba(255, 209, 102, 0.25);
+}
+
+.combo-hud {
     min-width: 126px;
     padding: 4px 9px;
   }

@@ -56,6 +56,11 @@ const initialHud: HudState = {
   speed: 0,
   gear: 'N',
   lap: 1,
+  totalLaps: 0,
+  position: 1,
+  totalRacers: 1,
+  raceCountdown: 0,
+  sharpTurn: null,
   time: '00:00.000',
   collision: false,
   mode: 'orbit',
@@ -124,14 +129,19 @@ const gameModes: { id: GameMode; title: string; desc: string }[] = [
     desc: 'Corsa a tempo su 8 biomi · ogni giro completo (8 paesaggi) evolve l’auto fino alla Formula 1.',
   },
   {
-    id: 'free',
-    title: 'GUIDA LIBERA',
-    desc: 'Nessun timer · scegli auto e bioma di partenza ed esplora con i bivi ai gate.',
+    id: 'race',
+    title: 'GRAN PREMIO · 3 GIRI',
+    desc: 'Partenza in griglia contro 7 avversari competitivi sui circuiti chiusi con podio finale.',
   },
   {
     id: 'time_attack',
     title: 'TIME ATTACK · GHOST',
-    desc: 'Sfida il tuo miglior tempo con un Ghost 3D salvato automaticamente in locale.',
+    desc: 'Sfida il tuo miglior tempo o i Ghost mondiali su circuito chiuso con salvataggio record.',
+  },
+  {
+    id: 'free',
+    title: 'GUIDA LIBERA',
+    desc: 'Nessun timer · scegli auto e bioma di partenza ed esplora con i bivi ai gate.',
   },
 ];
 
@@ -247,7 +257,7 @@ export default function App() {
     }
     if (reqId !== leaderboardReqIdRef.current) return;
 
-    const filterOpts = mode === 'time_attack' ? { biomeName, carName } : undefined;
+    const filterOpts = mode === 'time_attack' || mode === 'race' ? { biomeName, carName } : undefined;
     let rows: LeaderboardEntry[] = [];
     if (scope === 'mine') {
       rows = user ? await fetchMyTop5(user, mode, filterOpts) : [];
@@ -403,6 +413,8 @@ export default function App() {
 
     if (hud.gameMode === 'evolution') {
       if (lapCandidates.length === 0 && !isEnd) return;
+    } else if (hud.gameMode === 'race') {
+      if (!hud.finished && lapCandidates.length === 0) return;
     } else if (lapCandidates.length === 0) {
       return;
     }
@@ -1189,16 +1201,16 @@ export default function App() {
               </div>
             )}
 
-            <div className="journey-bar panel" aria-label={hud.gameMode === 'time_attack' ? 'Progresso giro' : 'Progresso viaggio'}>
+            <div className="journey-bar panel" aria-label={hud.gameMode === 'time_attack' || hud.gameMode === 'race' ? 'Progresso giro' : 'Progresso viaggio'}>
               <div className="journey-meta">
                 <span className="journey-biome">
-                  {hud.gameMode === 'time_attack'
+                  {hud.gameMode === 'time_attack' || hud.gameMode === 'race'
                     ? `CIRCUITO · ${hud.levelName || 'BOSCO'}`
                     : `${hud.level || 1}/8 · ${hud.levelName || 'BOSCO'}`}
                 </span>
                 <span className="journey-effect">{hud.biomeEffect}</span>
               </div>
-              {hud.gameMode === 'time_attack' ? (
+              {hud.gameMode === 'time_attack' || hud.gameMode === 'race' ? (
                 <div className="journey-dots" aria-label="Settori del circuito">
                   {[0, 1, 2].map((sector) => {
                     const threshold = sector / 3;
@@ -1239,9 +1251,11 @@ export default function App() {
                 <span>
                   {hud.gameMode === 'evolution'
                     ? `TEMPO · GIRO ${hud.lap}/6`
-                    : hud.gameMode === 'time_attack'
-                      ? `TIME ATTACK · GIRO ${hud.lap}`
-                      : `GUIDA LIBERA · GIRO ${hud.lap}`}
+                    : hud.gameMode === 'race'
+                      ? `POS ${hud.position}/${hud.totalRacers} · GIRO ${hud.lap}/${hud.totalLaps}`
+                      : hud.gameMode === 'time_attack'
+                        ? `TIME ATTACK · GIRO ${hud.lap}`
+                        : `GUIDA LIBERA · GIRO ${hud.lap}`}
                 </span>
                 {hud.gameMode === 'evolution' ? (
                   <strong className={`countdown ${hud.timeRemaining <= 10 ? 'danger' : ''}`}>
@@ -1319,9 +1333,33 @@ export default function App() {
             <div key={hud.edgeFlashId} className={`screen-edge-flash ${hud.edgeFlash}`} aria-hidden="true" />
           )}
           <div className="center-hud-stack hud">
-            {biomeToastVisible && !hud.showForkPrompt && (
+            {hud.raceCountdown > 0 && (
+              <div className="start-lights-hud panel" role="status" aria-label="Semaforo partenza">
+                <div className="lights-row">
+                  {[3, 2, 1].map((n) => (
+                    <span
+                      key={n}
+                      className={`start-light ${hud.raceCountdown <= n ? 'red' : ''}`}
+                    />
+                  ))}
+                </div>
+                <strong>{hud.raceCountdown}</strong>
+              </div>
+            )}
+            {hud.sharpTurn && !hud.showForkPrompt && hud.raceCountdown === 0 && (
+              <div className={`sharp-turn-pill ${hud.sharpTurn}`} role="status">
+                {hud.sharpTurn === 'left' ? '◀ CURVA STRETTA' : 'CURVA STRETTA ▶'}
+              </div>
+            )}
+            {biomeToastVisible && !hud.showForkPrompt && hud.raceCountdown === 0 && (
               <div className="level-banner panel" role="status">
-                <span>{hud.gameMode === 'time_attack' ? 'CIRCUITO TIME ATTACK' : `PAESAGGIO ${hud.level || 1}/8`}</span>
+                <span>
+                  {hud.gameMode === 'race'
+                    ? `GRAN PREMIO · ${hud.totalLaps} GIRI`
+                    : hud.gameMode === 'time_attack'
+                      ? 'CIRCUITO TIME ATTACK'
+                      : `PAESAGGIO ${hud.level || 1}/8`}
+                </span>
                 <strong>{hud.levelName || 'BOSCO'}</strong>
                 <em className="biome-effect">{hud.biomeEffect}</em>
               </div>
@@ -1612,10 +1650,38 @@ export default function App() {
             <div className={`end-overlay ${hud.finished ? 'finale' : 'game-over'}`} role="dialog" aria-modal="true">
               <section className="end-card panel">
                 <span className="panel-label">
-                  {hud.finished ? 'FORMULA 1 COMPLETATA' : 'SFIDA TERMINATA'}
+                  {hud.gameMode === 'race'
+                    ? `GRAN PREMIO · ${hud.levelName}`
+                    : hud.finished
+                      ? 'FORMULA 1 COMPLETATA'
+                      : 'SFIDA TERMINATA'}
                 </span>
-                <h1>{hud.finished ? 'TITOLI DI CODA' : 'TEMPO SCADUTO'}</h1>
-                {hud.finished ? (
+                <h1>
+                  {hud.gameMode === 'race'
+                    ? hud.position === 1
+                      ? '🥇 1° POSTO!'
+                      : hud.position === 2
+                        ? '🥈 2° POSTO!'
+                        : hud.position === 3
+                          ? '🥉 3° POSTO!'
+                          : `${hud.position}° POSTO`
+                    : hud.finished
+                      ? 'TITOLI DI CODA'
+                      : 'TEMPO SCADUTO'}
+                </h1>
+                {hud.gameMode === 'race' ? (
+                  <>
+                    <p>
+                      {hud.position <= 3
+                        ? `Podio conquistato su ${hud.levelName} con ${hud.carName}!`
+                        : `Gara completata in ${hud.position}ª posizione su ${hud.totalRacers}.`}
+                    </p>
+                    <p className="credits">
+                      TEMPO TOTALE: {formatRecordMs(hud.runTimeMs)}
+                      {hud.lapTimes.length > 0 && ` · BEST GIRO: ${hud.lapTimes.slice().sort()[0]}`}
+                    </p>
+                  </>
+                ) : hud.finished ? (
                   <>
                     <p>Hai completato tutti i paesaggi con la Formula 1.</p>
                     <p className="credits">
@@ -1709,7 +1775,7 @@ export default function App() {
               ))}
             </div>
 
-            {leaderboardMode === 'time_attack' && (
+            {(leaderboardMode === 'time_attack' || leaderboardMode === 'race') && (
               <div className="leaderboard-filters">
                 <label className="lb-filter-field">
                   <span>PISTA</span>
@@ -1718,7 +1784,7 @@ export default function App() {
                     onChange={(e) => {
                       const nextBiome = e.target.value;
                       setLeaderboardBiome(nextBiome);
-                      loadLeaderboard('time_attack', leaderboardScope, false, nextBiome, leaderboardCar);
+                      loadLeaderboard(leaderboardMode, leaderboardScope, false, nextBiome, leaderboardCar);
                     }}
                   >
                     {LEVEL_NAMES.map((name, idx) => (
@@ -1735,7 +1801,7 @@ export default function App() {
                     onChange={(e) => {
                       const nextCar = e.target.value;
                       setLeaderboardCar(nextCar);
-                      loadLeaderboard('time_attack', leaderboardScope, false, leaderboardBiome, nextCar);
+                      loadLeaderboard(leaderboardMode, leaderboardScope, false, leaderboardBiome, nextCar);
                     }}
                   >
                     <option value="ALL">TUTTE LE AUTO</option>
@@ -1787,7 +1853,10 @@ export default function App() {
                       ? entry.completed
                         ? '🏆 COMPLETATA'
                         : `${entry.biome_name} · Giro ${entry.laps_completed}/6`
-                      : `LV ${entry.max_level} · ${entry.laps_completed} giri`;
+                      : entry.game_mode === 'race'
+                        ? `🏁 ${entry.biome_name} · ${entry.car_name}`
+                        : `LV ${entry.max_level} · ${entry.laps_completed} giri`;
+                  const displayMs = entry.game_mode === 'race' ? entry.total_time_ms : entry.best_time_ms;
                   return (
                     <div key={entry.id} className={`leaderboard-row ${isMe ? 'me' : ''} ${rank <= 3 ? `top-${rank}` : ''}`}>
                       <span className="lb-rank">{medal}</span>
@@ -1802,10 +1871,10 @@ export default function App() {
                         )}
                         <div>
                           <strong>{entry.display_name || 'Pilota'}</strong>
-                          <small>{statusLabel} · {entry.car_name}</small>
+                          <small>{statusLabel}</small>
                         </div>
                       </div>
-                      <strong className="lb-time">{formatRecordMs(entry.best_time_ms)}</strong>
+                      <strong className="lb-time">{formatRecordMs(displayMs)}</strong>
                       {!isMe && entry.game_mode === 'time_attack' && (
                         <button
                           type="button"

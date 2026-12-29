@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 export type CameraMode = 'chase' | 'orbit' | 'cockpit';
-export type GameMode = 'evolution' | 'free' | 'time_attack';
+export type GameMode = 'evolution' | 'race' | 'free' | 'time_attack';
 export type VirtualControl = 'accelerate' | 'brake' | 'left' | 'right' | 'handbrake' | 'boost' | 'fire';
 export type PowerUpType = 'turbo' | 'ghost' | 'missile';
 export type MusicTrackId = 'synthwave' | 'lofi_chill' | 'cyber_f1' | 'cosmic' | 'off';
@@ -42,6 +42,11 @@ export interface HudState {
   speed: number;
   gear: string;
   lap: number;
+  totalLaps: number;
+  position: number;
+  totalRacers: number;
+  raceCountdown: number;
+  sharpTurn: 'left' | 'right' | null;
   time: string;
   collision: boolean;
   mode: CameraMode;

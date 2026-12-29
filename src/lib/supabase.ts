@@ -250,12 +250,12 @@ export async function fetchWorldTop20(
   gameMode: GameMode,
   options?: LeaderboardFilterOptions,
 ): Promise<LeaderboardEntry[]> {
-  if (gameMode === 'time_attack') {
+  if (gameMode === 'time_attack' || gameMode === 'race') {
     let query = supabase
       .from('race_records')
       .select('id, user_id, game_mode, best_time_ms, total_time_ms, laps_completed, max_level, completed, biome_name, car_name, updated_at')
-      .eq('game_mode', 'time_attack')
-      .order('best_time_ms', { ascending: true })
+      .eq('game_mode', gameMode)
+      .order(gameMode === 'race' ? 'total_time_ms' : 'best_time_ms', { ascending: true })
       .limit(120);
 
     if (options?.biomeName) {
@@ -334,7 +334,7 @@ export async function fetchMyTop5(
     .eq('user_id', user.id)
     .eq('game_mode', gameMode);
 
-  if (gameMode === 'time_attack') {
+  if (gameMode === 'time_attack' || gameMode === 'race') {
     if (options?.biomeName) {
       query = query.eq('biome_name', options.biomeName);
     }

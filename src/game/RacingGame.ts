@@ -96,6 +96,8 @@ import { buildBiomeWorld, buildTransitionZone } from './worldBuilder';
 import { updateWorldPropAnimations } from './worldProps';
 
 const CIRCUIT_START_OFFSET_METERS = 12;
+const RACE_AI_COUNT = 7;
+const RACE_TOTAL_LAPS = 3;
 
 export class RacingGame {
   private mount: HTMLElement;
@@ -116,6 +118,10 @@ export class RacingGame {
   private activeCircuit: CircuitData | null = null;
   private prevCircuitS = 0;
   private aiCircuitS: number[] = [];
+  private aiCircuitLap: number[] = [];
+  private raceCountdown = 0;
+  private lastStartLightStep = 0;
+  private racePosition = 1;
   private opponentGhost: { name: string; bestMs: number; levelIndex: number; track: [number, number, number, number][] } | null = null;
   private ghostRecordTimer = 0;
   private bestTimeMs: number | null = null;
@@ -721,6 +727,10 @@ export class RacingGame {
     }
   }
 
+  private isCircuitMode() {
+    return this.gameMode === 'time_attack' || this.gameMode === 'race';
+  }
+
   private createWorld(
     levelIndex = 0,
     targetEnvironment = this.environment,
@@ -732,7 +742,7 @@ export class RacingGame {
     if (updateSceneSettings) {
       this.applyBiomeLighting(theme);
     }
-    if (this.gameMode === 'time_attack' && attachToScene) {
+    if (this.isCircuitMode() && attachToScene) {
       this.activeCircuit = buildCircuitWorld(normalizedIndex, targetEnvironment);
       this.scene.add(targetEnvironment);
       this.createAtmosphere(theme, targetEnvironment);
@@ -806,7 +816,20 @@ export class RacingGame {
 
   private getAiSpeed(index: number) {
     const maxSpeed = CAR_MODELS[this.carModelIndex].maxSpeed / 3.6;
+    if (this.gameMode === 'race' && this.activeCircuit) {
+      const baseRatio = 0.80 + (index % RACE_AI_COUNT) * 0.026;
+      const len = this.activeCircuit.totalLength;
+      const playerProg = (this.lap - 1) * len + this.prevCircuitS;
+      const aiProg = (this.aiCircuitLap[index] ?? 0) * len + (this.aiCircuitS[index] ?? 0);
+      const gap = playerProg - aiProg; // >0 means player is ahead
+      const rubber = clamp(gap / 140, -0.09, 0.11);
+      return maxSpeed * clamp(baseRatio + rubber, 0.72, 1.04);
+    }
     return maxSpeed * (0.48 + (index % 4) * 0.07);
+  }
+
+  private getActiveAiCount() {
+    return this.gameMode === 'race' ? RACE_AI_COUNT : AI_CAR_COUNT;
   }
 
   private createAiCar(index: number) {
@@ -818,12 +841,26 @@ export class RacingGame {
     );
     car.lane = AI_LANES[index % AI_LANES.length];
     if (this.activeCircuit) {
-      const s = ((index + 1) / (AI_CAR_COUNT + 1)) * this.activeCircuit.totalLength;
-      this.aiCircuitS[index] = s;
-      const pt = circuitPointAt(this.activeCircuit, s, car.lane);
-      car.group.position.copy(pt.pos);
-      car.previousPosition = car.group.position.clone();
-      car.heading = pt.heading;
+      if (this.gameMode === 'race') {
+        // Staggered 2-by-2 starting grid ahead of the player on the main straight
+        const gridSlot = index + 1;
+        const s = (CIRCUIT_START_OFFSET_METERS + gridSlot * 9) % this.activeCircuit.totalLength;
+        car.lane = index % 2 === 0 ? -3.1 : 3.1;
+        this.aiCircuitS[index] = s;
+        this.aiCircuitLap[index] = 0;
+        const pt = circuitPointAt(this.activeCircuit, s, car.lane);
+        car.group.position.copy(pt.pos);
+        car.previousPosition = car.group.position.clone();
+        car.heading = pt.heading;
+      } else {
+        const s = ((index + 1) / (AI_CAR_COUNT + 1)) * this.activeCircuit.totalLength;
+        this.aiCircuitS[index] = s;
+        this.aiCircuitLap[index] = 0;
+        const pt = circuitPointAt(this.activeCircuit, s, car.lane);
+        car.group.position.copy(pt.pos);
+        car.previousPosition = car.group.position.clone();
+        car.heading = pt.heading;
+      }
     } else {
       const z = 680 - index * 70;
       car.group.position.copy(roadPoint(z, car.lane));
@@ -831,14 +868,15 @@ export class RacingGame {
       car.heading = roadHeading(z);
     }
     car.group.rotation.y = car.heading;
-    car.speed = this.getAiSpeed(index);
+    car.speed = this.gameMode === 'race' && this.raceCountdown > 0 ? 0 : this.getAiSpeed(index);
     return car;
   }
 
   private refreshAiCars(resetPositions = false) {
     const previous = this.aiCars;
+    const count = this.getActiveAiCount();
     this.aiCars = [];
-    for (let index = 0; index < AI_CAR_COUNT; index += 1) {
+    for (let index = 0; index < count; index += 1) {
       const car = this.createAiCar(index);
       const oldCar = previous[index];
       if (oldCar && !resetPositions) {
@@ -862,6 +900,13 @@ export class RacingGame {
       }
       this.scene.add(car.group);
       this.aiCars.push(car);
+    }
+    for (let index = count; index < previous.length; index += 1) {
+      const extra = previous[index];
+      if (extra) {
+        this.scene.remove(extra.group);
+        disposeCar(extra);
+      }
     }
   }
 
@@ -1525,7 +1570,7 @@ export class RacingGame {
 
   private schedulePreload() {
     if (
-      this.gameMode === 'time_attack' ||
+      this.isCircuitMode() ||
       this.disposed ||
       this.transitionActive ||
       this.preloadScheduled ||
@@ -1650,7 +1695,7 @@ export class RacingGame {
         this.player.heading = roadHeading(720);
       }
       this.player.group.rotation.y = this.player.heading;
-      this.player.speed = preservedSpeed;
+      this.player.speed = this.isCircuitMode() ? 0 : preservedSpeed;
       this.player.airHeight = 0;
       this.player.verticalSpeed = 0;
       this.previousPlayerZ = 720;
@@ -1659,19 +1704,23 @@ export class RacingGame {
       this.resetCamera(this.mode === 'cockpit' ? 'chase' : this.mode);
       this.notice = `PAESAGGIO · ${nextTheme.name}`;
       this.noticeTimer = 2;
-      if (this.gameMode === 'time_attack') {
+      if (this.isCircuitMode()) {
         this.lap = 1;
         this.lapTimes = [];
         this.lastGateTime = '00:00.000';
         this.lapStart = now;
         this.gateStart = now;
+        this.runStart = now;
+        this.raceCountdown = 2.4;
+        this.lastStartLightStep = 4;
+        this.racePosition = this.gameMode === 'race' ? RACE_AI_COUNT + 1 : 1;
         this.ghostSamples = [];
         this.ghostRecordTimer = 0;
         this.timeAttackArmed = true;
-        const savedRecord = loadTimeRecord(this.levelIndex, this.carModelIndex);
+        const savedRecord = this.gameMode === 'time_attack' ? loadTimeRecord(this.levelIndex, this.carModelIndex) : null;
         this.bestTimeMs = savedRecord?.bestMs ?? null;
         this.activeGhostTrack =
-          this.opponentGhost && this.opponentGhost.levelIndex === this.levelIndex
+          this.gameMode === 'time_attack' && this.opponentGhost && this.opponentGhost.levelIndex === this.levelIndex
             ? this.opponentGhost.track
             : savedRecord?.ghost ?? [];
       }
@@ -1894,7 +1943,7 @@ export class RacingGame {
       this.levelIndex === initialLevel &&
       !this.transitionActive &&
       this.environment.children.length > 0 &&
-      (this.gameMode === 'time_attack') === (this.activeCircuit !== null);
+      this.isCircuitMode() === (this.activeCircuit !== null);
     const canReusePlayer =
       !!this.player &&
       prevCarModelIndex === initialCar &&
@@ -1914,6 +1963,9 @@ export class RacingGame {
     this.ghostSamples = [];
     this.ghostRecordTimer = 0;
     this.timeAttackArmed = true;
+    this.raceCountdown = this.isCircuitMode() ? 2.4 : 0;
+    this.lastStartLightStep = this.isCircuitMode() ? 4 : 0;
+    this.racePosition = this.gameMode === 'race' ? RACE_AI_COUNT + 1 : 1;
     const savedRecord = this.gameMode === 'time_attack' ? loadTimeRecord(initialLevel, initialCar) : null;
     this.bestTimeMs = savedRecord?.bestMs ?? null;
     this.activeGhostTrack =
@@ -1973,15 +2025,27 @@ export class RacingGame {
     this.player.cockpit.visible = this.mode === 'cockpit';
     this.applyBiomeLighting(LEVELS[this.levelIndex]);
 
-    if (canReusePlayer && this.aiCars.length === AI_CAR_COUNT) {
+    const aiCount = this.getActiveAiCount();
+    if (canReusePlayer && this.aiCars.length === aiCount) {
       this.aiCars.forEach((car, index) => {
         car.lane = AI_LANES[index % AI_LANES.length];
         if (this.activeCircuit) {
-          const s = ((index + 1) / (AI_CAR_COUNT + 1)) * this.activeCircuit.totalLength;
-          this.aiCircuitS[index] = s;
-          const pt = circuitPointAt(this.activeCircuit, s, car.lane);
-          car.group.position.copy(pt.pos);
-          car.heading = pt.heading;
+          if (this.gameMode === 'race') {
+            const s = (CIRCUIT_START_OFFSET_METERS + (index + 1) * 9) % this.activeCircuit.totalLength;
+            car.lane = index % 2 === 0 ? -3.1 : 3.1;
+            this.aiCircuitS[index] = s;
+            this.aiCircuitLap[index] = 0;
+            const pt = circuitPointAt(this.activeCircuit, s, car.lane);
+            car.group.position.copy(pt.pos);
+            car.heading = pt.heading;
+          } else {
+            const s = ((index + 1) / (AI_CAR_COUNT + 1)) * this.activeCircuit.totalLength;
+            this.aiCircuitS[index] = s;
+            this.aiCircuitLap[index] = 0;
+            const pt = circuitPointAt(this.activeCircuit, s, car.lane);
+            car.group.position.copy(pt.pos);
+            car.heading = pt.heading;
+          }
         } else {
           const z = 680 - index * 70;
           car.group.position.copy(roadPoint(z, car.lane));
@@ -1990,7 +2054,7 @@ export class RacingGame {
         car.previousPosition = car.group.position.clone();
         car.group.rotation.y = car.heading;
         car.group.rotation.z = 0;
-        car.speed = this.getAiSpeed(index);
+        car.speed = this.gameMode === 'race' && this.raceCountdown > 0 ? 0 : this.getAiSpeed(index);
         car.aiTime = 0;
         car.collisionCooldown = 0;
         car.hazardCooldown = 0;
@@ -2139,18 +2203,19 @@ export class RacingGame {
       car.group.rotation.z = 0;
     }
     const pad = this.readGamepadInput();
-    const keyBrake = this.keys.KeyS || this.keys.ArrowDown || this.virtualControls.brake;
-    const autoGas = this.autoAccel && !keyBrake && pad.brake < 0.05;
-    const keyAccel = this.keys.KeyW || this.keys.ArrowUp || this.virtualControls.accelerate || autoGas;
-    const throttleAmount = keyAccel ? 1 : pad.throttle;
-    const brakeAmount = keyBrake ? 1 : pad.brake;
+    const holdingGrid = this.raceCountdown > 0;
+    const keyBrake = !holdingGrid && (this.keys.KeyS || this.keys.ArrowDown || this.virtualControls.brake);
+    const autoGas = !holdingGrid && this.autoAccel && !keyBrake && pad.brake < 0.05;
+    const keyAccel = !holdingGrid && (this.keys.KeyW || this.keys.ArrowUp || this.virtualControls.accelerate || autoGas);
+    const throttleAmount = holdingGrid ? 0 : keyAccel ? 1 : pad.throttle;
+    const brakeAmount = holdingGrid ? 0 : keyBrake ? 1 : pad.brake;
     const accelerate = throttleAmount > 0.05;
     const brake = brakeAmount > 0.05;
-    this.lastThrottleActive = accelerate;
-    const left = this.keys.KeyA || this.keys.ArrowLeft || this.virtualControls.left;
-    const right = this.keys.KeyD || this.keys.ArrowRight || this.virtualControls.right;
-    const handbrake = this.keys.Space || this.virtualControls.handbrake || pad.handbrake;
-    const boostKey = this.keys.ShiftLeft || this.keys.ShiftRight || this.virtualControls.boost || pad.boost;
+    this.lastThrottleActive = holdingGrid ? !!(this.keys.KeyW || this.keys.ArrowUp || this.virtualControls.accelerate || pad.throttle > 0.05) : accelerate;
+    const left = !holdingGrid && (this.keys.KeyA || this.keys.ArrowLeft || this.virtualControls.left);
+    const right = !holdingGrid && (this.keys.KeyD || this.keys.ArrowRight || this.virtualControls.right);
+    const handbrake = !holdingGrid && (this.keys.Space || this.virtualControls.handbrake || pad.handbrake);
+    const boostKey = !holdingGrid && (this.keys.ShiftLeft || this.keys.ShiftRight || this.virtualControls.boost || pad.boost);
 
     const biome = LEVELS[this.levelIndex].physics;
     const isAgilityCar = this.carModelIndex === 0;
@@ -2531,7 +2596,29 @@ export class RacingGame {
         this.lap += 1;
         this.lapStart = now;
         this.gateStart = now;
-        if (this.bestTimeMs === null || lapMs < this.bestTimeMs) {
+        if (this.gameMode === 'race') {
+          if (this.lap > RACE_TOTAL_LAPS) {
+            this.racePosition = this.computeRacePosition();
+            this.lap = RACE_TOTAL_LAPS;
+            this.finished = true;
+            this.player.speed = 0;
+            this.aiCars.forEach((ai) => { ai.speed = 0; });
+            if (this.racePosition <= 3) {
+              this.fireworkTimer = 0;
+              this.fireworkCount = 0;
+              this.spawnFirework();
+              this.fireworkCount = 1;
+              this.audio.playFireworkSound();
+            } else {
+              this.audio.playGateSound();
+            }
+            this.emitHud(true);
+            return;
+          }
+          this.notice = `GIRO ${this.lap}/${RACE_TOTAL_LAPS} · ${lapFormatted}`;
+          this.noticeTimer = 2.0;
+          this.audio.playGateSound();
+        } else if (this.bestTimeMs === null || lapMs < this.bestTimeMs) {
           this.bestTimeMs = lapMs;
           this.activeGhostTrack = this.ghostSamples.slice();
           saveTimeRecord(this.levelIndex, this.carModelIndex, {
@@ -2649,8 +2736,44 @@ export class RacingGame {
     this.alignCarToGround(car);
   }
 
+  private computeRacePosition() {
+    if (this.gameMode !== 'race' || !this.activeCircuit) return 1;
+    if (this.finished) return this.racePosition;
+    const len = this.activeCircuit.totalLength;
+    const playerProg = (this.lap - 1) * len + this.prevCircuitS;
+    let rank = 1;
+    for (let i = 0; i < this.aiCars.length; i += 1) {
+      const aiProg = (this.aiCircuitLap[i] ?? 0) * len + (this.aiCircuitS[i] ?? 0);
+      if (aiProg > playerProg) rank += 1;
+    }
+    this.racePosition = rank;
+    return rank;
+  }
+
+  private computeSharpTurn(): 'left' | 'right' | null {
+    if (!this.activeCircuit || !this.started || this.raceCountdown > 0 || this.player.speed < 14) return null;
+    const samples = this.activeCircuit.samples;
+    const count = samples.length;
+    const len = this.activeCircuit.totalLength;
+    const stepLen = len / count;
+    const startIdx = Math.floor((this.prevCircuitS / len) * count);
+    const lookStart = Math.round(35 / stepLen);
+    const lookEnd = Math.round(88 / stepLen);
+    let sum = 0;
+    for (let k = lookStart; k <= lookEnd; k += 1) {
+      sum += samples[(startIdx + k) % count].curvature;
+    }
+    if (Math.abs(sum) < 0.24) return null;
+    return sum < 0 ? 'left' : 'right';
+  }
+
   private updateAi(car: RaceCar, index: number, dt: number) {
     if (this.activeCircuit) {
+      if (this.raceCountdown > 0) {
+        car.speed = 0;
+        this.alignCarToGround(car, dt);
+        return;
+      }
       if (!car.previousPosition) car.previousPosition = car.group.position.clone();
       else car.previousPosition.copy(car.group.position);
       car.collisionCooldown = Math.max(0, car.collisionCooldown - dt);
@@ -2678,7 +2801,12 @@ export class RacingGame {
         car.aiTime = 0;
         car.lane = clamp(car.lane + (Math.random() - 0.5) * 4.5, -6.2, 6.2);
       }
-      this.aiCircuitS[index] = ((this.aiCircuitS[index] ?? 0) + car.speed * dt + len) % len;
+      const prevS = this.aiCircuitS[index] ?? 0;
+      const nextRaw = prevS + car.speed * dt;
+      if (nextRaw >= len) {
+        this.aiCircuitLap[index] = (this.aiCircuitLap[index] ?? 0) + 1;
+      }
+      this.aiCircuitS[index] = (nextRaw + len) % len;
       const target = circuitPointAt(this.activeCircuit, this.aiCircuitS[index], car.lane);
       car.group.position.x = THREE.MathUtils.lerp(car.group.position.x, target.pos.x, Math.min(1, dt * 14));
       car.group.position.z = THREE.MathUtils.lerp(car.group.position.z, target.pos.z, Math.min(1, dt * 14));
@@ -3618,9 +3746,11 @@ export class RacingGame {
     const showForkPrompt =
       this.started &&
       !this.transitionActive &&
-      this.gameMode !== 'time_attack' &&
+      !this.isCircuitMode() &&
       zPos > 0 &&
       zPos < 145;
+    const position = this.gameMode === 'race' ? this.computeRacePosition() : 1;
+    const lightStep = this.raceCountdown > 0 ? Math.ceil(this.raceCountdown / 0.8) : 0;
     this.onHud({
       started: this.started,
       paused: this.paused,
@@ -3628,8 +3758,13 @@ export class RacingGame {
       speed,
       gear: this.computeGear(),
       lap: this.lap,
+      totalLaps: this.gameMode === 'race' ? RACE_TOTAL_LAPS : 0,
+      position,
+      totalRacers: this.gameMode === 'race' ? RACE_AI_COUNT + 1 : 1,
+      raceCountdown: lightStep,
+      sharpTurn: this.computeSharpTurn(),
       time:
-        this.gameMode === 'time_attack' && !this.timeAttackArmed
+        this.raceCountdown > 0 || (this.gameMode === 'time_attack' && !this.timeAttackArmed)
           ? '00:00.000'
           : this.formatTime((performance.now() - this.lapStart) / 1000),
       collision: this.collisionTimer > 0,
@@ -3731,6 +3866,25 @@ export class RacingGame {
     }
 
     if (this.started && !this.gameOver && !this.finished) {
+      if (this.raceCountdown > 0) {
+        this.raceCountdown = Math.max(0, this.raceCountdown - dt);
+        const step = this.raceCountdown > 0 ? Math.ceil(this.raceCountdown / 0.8) : 0;
+        if (step !== this.lastStartLightStep) {
+          this.lastStartLightStep = step;
+          if (step > 0) {
+            this.audio.playCountdownTick(step);
+          } else {
+            const goNow = performance.now();
+            this.lapStart = goNow;
+            this.gateStart = goNow;
+            this.runStart = goNow;
+            this.notice = 'VIA!';
+            this.noticeTimer = 1.0;
+            this.audio.playBoostSound();
+          }
+          this.emitHud(true);
+        }
+      }
       // The player keeps full control during a landscape transition.
       this.updatePlayer(dt);
       this.handleEnvironmentCollisions();
