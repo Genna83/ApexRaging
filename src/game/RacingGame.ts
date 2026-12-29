@@ -242,7 +242,7 @@ export class RacingGame {
   private rampStuntRoll = 0;
   private massDriverLaunchCooldown = 0;
   private earthWarpTimer = 0;
-  private earthWarpDuration = 2.6;
+  private earthWarpDuration = 3.4;
   private earthWarpTargetLevel = 0;
   private earthWarpStartPos = new THREE.Vector3();
   private earthWarpEndPos = new THREE.Vector3();
@@ -545,12 +545,13 @@ export class RacingGame {
       if (!env || !md) continue;
       md.group.updateWorldMatrix(true, false);
       const local = md.group.worldToLocal(new THREE.Vector3(x, 0, z));
-      if (Math.abs(local.x) <= md.halfWidth && local.z <= 10.5 && local.z >= -57.5) {
-        const deckY =
+      if (Math.abs(local.x) <= md.halfWidth && local.z <= 25.0 && local.z >= -57.5) {
+        const rampY =
           md.group.position.y +
           md.trackCenterY +
           (md.trackCenterZ - local.z) * Math.tan(md.pitch) +
           0.76;
+        const deckY = local.z > 9.5 ? Math.max(md.group.position.y + 0.3, rampY) : rampY;
         return {
           localX: local.x,
           localZ: local.z,
@@ -2399,6 +2400,9 @@ export class RacingGame {
         });
         this.notice = `🌍 ATTERRAGGIO SULLA TERRA · GRAN PREMIO ${LEVELS[targetLevel].name}!`;
         this.noticeTimer = 3.2;
+      } else {
+        this.player.exterior.visible = true;
+        this.player.cockpit.visible = false;
       }
       return;
     }
@@ -3927,6 +3931,26 @@ export class RacingGame {
   }
 
   private updateCamera(dt: number) {
+    if (this.earthWarpTimer > 0) {
+      const t = clamp(this.earthWarpTimer / this.earthWarpDuration, 0, 1);
+      const orbitAngle = this.player.heading + Math.PI + t * Math.PI * 2.1;
+      const radius = THREE.MathUtils.lerp(9.5, 13.5, t);
+      const height = THREE.MathUtils.lerp(3.2, 1.4, t);
+      const carPos = this.player.group.position;
+      this.camera.position.set(
+        carPos.x + Math.sin(orbitAngle) * radius,
+        carPos.y + height,
+        carPos.z + Math.cos(orbitAngle) * radius,
+      );
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(carPos.x, carPos.y + 0.8, carPos.z);
+      const warpFov = THREE.MathUtils.lerp(72, 92, Math.sin(t * Math.PI));
+      if (Math.abs(this.camera.fov - warpFov) > 0.05) {
+        this.camera.fov = warpFov;
+        this.camera.updateProjectionMatrix();
+      }
+      return;
+    }
     const maxSpeed = Math.max(1, this.playerMaxSpeed / 3.6);
     const speedRatio = clamp(Math.abs(this.player.speed) / maxSpeed, 0, 1);
     const offroad = this.getTrackOffroadDist(this.player.group.position.x, this.player.group.position.z) > 1;
