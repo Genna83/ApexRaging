@@ -586,6 +586,25 @@ function buildStartFinishGantry(circuit: CircuitData, theme: LevelTheme, target:
     }
   }
 
+  // 8 white F1-style starting grid boxes behind the start/finish line (2x4 staggered)
+  const gridSlots = [10, 22, 34, 46];
+  for (let row = 0; row < gridSlots.length; row += 1) {
+    const sPos = (circuit.totalLength - gridSlots[row]) % circuit.totalLength;
+    for (const lane of [-3.1, 3.1]) {
+      const pt = circuitPointAt(circuit, sPos, lane);
+      const box = new THREE.Group();
+      box.position.set(pt.pos.x, pt.pos.y + 0.12, pt.pos.z);
+      box.rotation.set(pt.pitch, pt.heading, 0, 'YXZ');
+      const frontBar = addBox(box, [2.6, 0.035, 0.24], [0, 0, -2.5], 0xf7f7f2, { basic: true });
+      const leftBar = addBox(box, [0.22, 0.035, 2.2], [-1.2, 0, -1.5], 0xf7f7f2, { basic: true });
+      const rightBar = addBox(box, [0.22, 0.035, 2.2], [1.2, 0, -1.5], 0xf7f7f2, { basic: true });
+      frontBar.userData.noCollision = true;
+      leftBar.userData.noCollision = true;
+      rightBar.userData.noCollision = true;
+      target.add(box);
+    }
+  }
+
   const accent = 0x5ce1e6;
   const spanHalf = circuit.halfWidth + 0.8;
   for (const x of [-spanHalf, spanHalf]) {
