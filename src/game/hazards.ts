@@ -79,12 +79,16 @@ export function makeRoadHazard(type: RoadHazardType) {
           polygonOffset: true,
           polygonOffsetFactor: -2,
         })
-      : new THREE.MeshStandardMaterial({
-          color: 0x11151b,
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x0a0d12,
+          emissive: 0x2a1808,
+          emissiveIntensity: 0.45,
           transparent: true,
-          opacity: 0.9,
-          roughness: 0.22,
-          metalness: 0.55,
+          opacity: 0.96,
+          roughness: 0.08,
+          metalness: 0.65,
+          clearcoat: 1,
+          clearcoatRoughness: 0.06,
           depthWrite: false,
           side: THREE.DoubleSide,
           polygonOffset: true,
@@ -93,11 +97,43 @@ export function makeRoadHazard(type: RoadHazardType) {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.position.y = 0.055;
   mesh.scale.set(
-    type === 'puddle' ? 2.05 : type === 'ice' ? 2.35 : 1.65,
+    type === 'puddle' ? 2.05 : type === 'ice' ? 2.35 : 1.85,
     1,
-    type === 'puddle' ? 1.25 : type === 'ice' ? 1.85 : 1.1,
+    type === 'puddle' ? 1.25 : type === 'ice' ? 1.85 : 1.25,
   );
   group.add(mesh);
+  if (type === 'oil') {
+    const rimGeo = new THREE.RingGeometry(0.92, 1.08, 24);
+    rimGeo.rotateX(-Math.PI / 2);
+    const rim = new THREE.Mesh(
+      rimGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xffa726,
+        transparent: true,
+        opacity: 0.68,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    rim.position.y = 0.06;
+    rim.scale.set(1.85, 1, 1.25);
+    group.add(rim);
+
+    const sheenGeo = new THREE.CircleGeometry(0.58, 20);
+    sheenGeo.rotateX(-Math.PI / 2);
+    const sheen = new THREE.Mesh(
+      sheenGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xb366ff,
+        transparent: true,
+        opacity: 0.48,
+        depthWrite: false,
+      }),
+    );
+    sheen.position.set(-0.35, 0.063, 0.15);
+    sheen.scale.set(1.35, 1, 0.72);
+    group.add(sheen);
+  }
   if (type === 'puddle' || type === 'ice') {
     const highlightGeometry = new THREE.CircleGeometry(0.55, 24);
     highlightGeometry.rotateX(-Math.PI / 2);

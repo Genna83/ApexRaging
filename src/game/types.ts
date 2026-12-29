@@ -184,7 +184,7 @@ export const CAR_NAMES = [
 
 export const LEVELS: LevelTheme[] = [
   {
-    name: 'BOSCO', ground: '#527d3c', road: '#292d33', fog: 0xb9d9e8, skyTop: 0x1a61a8, skyBottom: 0xfaa66a, stars: 0, detail: 'forest',
+    name: 'BOSCO', ground: '#527d3c', road: '#474e57', fog: 0xb9d9e8, skyTop: 0x1a61a8, skyBottom: 0xfaa66a, stars: 0, detail: 'forest',
     physics: { grip: 1.0, gravity: 1.0, crosswind: 0, offroadDrag: 0.965, ambientWind: 1.0, label: 'GRIP BILANCIATO · COLLINE' },
     curve: { ampA: 18, freqA: 0.014, ampB: 28, freqB: 0.0055, phase: 0, hillAmpA: 3.4, hillFreqA: 0.011, hillAmpB: 2.0, hillFreqB: 0.005 },
   },
@@ -194,12 +194,12 @@ export const LEVELS: LevelTheme[] = [
     curve: { ampA: 12, freqA: 0.01, ampB: 32, freqB: 0.0048, phase: 0.8, hillAmpA: 4.8, hillFreqA: 0.013, hillAmpB: 2.6, hillFreqB: 0.0055 },
   },
   {
-    name: 'MONTAGNA', ground: '#7b8178', road: '#3a3f45', fog: 0xc5d5df, skyTop: 0x274b6d, skyBottom: 0xd9e6ef, stars: 0, detail: 'mountain',
+    name: 'MONTAGNA', ground: '#7b8178', road: '#525861', fog: 0xc5d5df, skyTop: 0x274b6d, skyBottom: 0xd9e6ef, stars: 0, detail: 'mountain',
     physics: { grip: 0.94, gravity: 1.0, crosswind: 1.6, offroadDrag: 0.96, ambientWind: 1.15, label: 'TORNANTI · GRANDI SALITE' },
     curve: { ampA: 26, freqA: 0.019, ampB: 20, freqB: 0.007, phase: 1.2, hillAmpA: 7.5, hillFreqA: 0.012, hillAmpB: 5.5, hillFreqB: 0.005 },
   },
   {
-    name: 'CITTÀ', ground: '#59636b', road: '#292d33', fog: 0x8799a5, skyTop: 0x182b45, skyBottom: 0xe58b5a, stars: 0, detail: 'city',
+    name: 'CITTÀ', ground: '#59636b', road: '#474e57', fog: 0x8799a5, skyTop: 0x182b45, skyBottom: 0xe58b5a, stars: 0, detail: 'city',
     physics: { grip: 1.06, gravity: 1.0, crosswind: 0, offroadDrag: 0.965, ambientWind: 0.85, label: 'ALTO GRIP · SOPRAELEVATE' },
     curve: { ampA: 20, freqA: 0.022, ampB: 16, freqB: 0.006, phase: 2.1, hillAmpA: 2.8, hillFreqA: 0.014, hillAmpB: 1.4, hillFreqB: 0.006 },
   },
@@ -209,12 +209,12 @@ export const LEVELS: LevelTheme[] = [
     curve: { ampA: 16, freqA: 0.013, ampB: 30, freqB: 0.0052, phase: 0.4, hillAmpA: 5.2, hillFreqA: 0.011, hillAmpB: 3.0, hillFreqB: 0.0045 },
   },
   {
-    name: 'FORESTA AMAZZONICA', ground: '#2f6b3a', road: '#3b3530', fog: 0x8dbb8a, skyTop: 0x1a4d3a, skyBottom: 0xe0b76a, stars: 0, detail: 'amazon',
+    name: 'FORESTA AMAZZONICA', ground: '#2f6b3a', road: '#544c44', fog: 0x8dbb8a, skyTop: 0x1a4d3a, skyBottom: 0xe0b76a, stars: 0, detail: 'amazon',
     physics: { grip: 0.82, gravity: 1.0, crosswind: 0, offroadDrag: 0.945, ambientWind: 0.95, label: 'FONDO UMIDO · SALISCENDI' },
     curve: { ampA: 23, freqA: 0.019, ampB: 20, freqB: 0.0075, phase: 1.6, hillAmpA: 4.5, hillFreqA: 0.015, hillAmpB: 2.8, hillFreqB: 0.006 },
   },
   {
-    name: 'PAESAGGIO LUNARE', ground: '#8a8a86', road: '#4a4a48', fog: 0x111118, skyTop: 0x000005, skyBottom: 0x111122, stars: 1, detail: 'moon',
+    name: 'PAESAGGIO LUNARE', ground: '#8a8a86', road: '#636360', fog: 0x111118, skyTop: 0x000005, skyBottom: 0x111122, stars: 1, detail: 'moon',
     physics: { grip: 0.78, gravity: 0.28, crosswind: 0, offroadDrag: 0.975, ambientWind: 0.0, label: 'BASSA GRAVITÀ · CRATERI' },
     curve: { ampA: 11, freqA: 0.012, ampB: 20, freqB: 0.0045, phase: 0.3, hillAmpA: 5.8, hillFreqA: 0.014, hillAmpB: 3.2, hillFreqB: 0.0055 },
   },
