@@ -80,10 +80,10 @@ export function makeRoadHazard(type: RoadHazardType) {
           polygonOffsetFactor: -2,
         })
       : new THREE.MeshPhysicalMaterial({
-          color: 0x0b0d12,
+          color: 0x05070a,
           transparent: true,
-          opacity: 0.96,
-          roughness: 0.05,
+          opacity: 0.98,
+          roughness: 0.04,
           metalness: 0.5,
           clearcoat: 1,
           clearcoatRoughness: 0.04,
@@ -109,37 +109,13 @@ export function makeRoadHazard(type: RoadHazardType) {
       new THREE.MeshBasicMaterial({
         color: 0xdde8f2,
         transparent: true,
-        opacity: 0.24,
+        opacity: 0.22,
         depthWrite: false,
       }),
     );
     gloss.position.set(-0.4, 0.062, 0.18);
     gloss.scale.set(1.45, 1, 0.58);
     group.add(gloss);
-
-    // Tipped yellow/black motor-oil drum at the edge of the slick for instant readability
-    const drum = new THREE.Group();
-    const drumBody = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.24, 0.62, 14),
-      new THREE.MeshStandardMaterial({ color: 0xf5b800, roughness: 0.38, metalness: 0.25 }),
-    );
-    drumBody.castShadow = true;
-    drum.add(drumBody);
-    const drumBand = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.245, 0.245, 0.18, 14),
-      new THREE.MeshStandardMaterial({ color: 0x1b1f26, roughness: 0.5 }),
-    );
-    drum.add(drumBand);
-    const drumCap = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.07, 0.07, 0.08, 10),
-      new THREE.MeshStandardMaterial({ color: 0xe53935, roughness: 0.35 }),
-    );
-    drumCap.position.set(0.08, 0.33, 0);
-    drum.add(drumCap);
-    drum.rotation.z = Math.PI / 2;
-    drum.rotation.y = 0.45;
-    drum.position.set(1.45, 0.24, -0.35);
-    group.add(drum);
   }
   if (type === 'puddle' || type === 'ice') {
     const highlightGeometry = new THREE.CircleGeometry(0.55, 24);

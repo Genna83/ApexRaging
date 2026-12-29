@@ -258,14 +258,14 @@ export function makeTerrainTexture() {
 }
 
 /** Crisp 512x512 biome-specific road surface texture (fast procedural build). */
-export function makeRoadTexture(baseColor = '#474e57') {
+export function makeRoadTexture(baseColor = '#6b737d') {
   const lc = baseColor.toLowerCase();
   const isMarsRoad = lc === '#6e3528';
   const isIceRoad = lc === '#8fb7c4';
   const isDesertRoad = lc === '#8c6f4a';
-  const isMoonRoad = lc === '#636360' || lc === '#4a4a48';
-  const isAmazonRoad = lc === '#544c44' || lc === '#3b3530';
-  const isMountainRoad = lc === '#525861' || lc === '#3a3f45';
+  const isMoonRoad = lc === '#7d7d79' || lc === '#636360' || lc === '#4a4a48';
+  const isAmazonRoad = lc === '#70685f' || lc === '#544c44' || lc === '#3b3530';
+  const isMountainRoad = lc === '#727982' || lc === '#525861' || lc === '#3a3f45';
 
   return makeProceduralTexture(512, 2, 64, (context, size) => {
     context.fillStyle = isMarsRoad ? '#4a2e28' : baseColor;
@@ -287,7 +287,7 @@ export function makeRoadTexture(baseColor = '#474e57') {
       for (const lx of [0.24, 0.38, 0.62, 0.76]) {
         const trackGrad = context.createLinearGradient(size * (lx - 0.055), 0, size * (lx + 0.055), 0);
         trackGrad.addColorStop(0, 'rgba(10, 12, 16, 0)');
-        trackGrad.addColorStop(0.5, 'rgba(10, 12, 16, 0.15)');
+        trackGrad.addColorStop(0.5, 'rgba(10, 12, 16, 0.10)');
         trackGrad.addColorStop(1, 'rgba(10, 12, 16, 0)');
         context.fillStyle = trackGrad;
         context.fillRect(size * (lx - 0.055), 0, size * 0.11, size);
@@ -806,7 +806,7 @@ export function getTerrainTexture() {
   return terrainTextureCache;
 }
 
-export function getRoadTexture(baseColor = '#474e57') {
+export function getRoadTexture(baseColor = '#6b737d') {
   let cached = roadTextureCache.get(baseColor);
   if (!cached) {
     cached = markSharedTexture(makeRoadTexture(baseColor));
