@@ -2609,6 +2609,45 @@ kbd {
   margin-bottom: 12px;
 }
 
+.leaderboard-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.lb-filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lb-filter-field span {
+  color: #9eabb2;
+  font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.lb-filter-field select {
+  padding: 7px 9px;
+  color: #fff;
+  background: rgba(12, 22, 30, 0.92);
+  border: 1px solid rgba(92, 225, 230, 0.32);
+  border-radius: 6px;
+  font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+@media (max-width: 500px) {
+  .leaderboard-filters {
+    grid-template-columns: 1fr;
+  }
+}
+
 .leaderboard-list {
   overflow-y: auto;
   display: flex;

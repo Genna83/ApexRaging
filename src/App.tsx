@@ -178,23 +178,30 @@ export default function App() {
   const [showLeaderboard, setShowLeaderboard] = useState<boolean>(false);
   const [leaderboardScope, setLeaderboardScope] = useState<'world' | 'mine'>('world');
   const [leaderboardMode, setLeaderboardMode] = useState<GameMode>('evolution');
+  const [leaderboardBiome, setLeaderboardBiome] = useState<string>(LEVEL_NAMES[0]);
+  const [leaderboardCar, setLeaderboardCar] = useState<string>('ALL');
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState<boolean>(false);
   const prefsHydratedRef = useRef<boolean>(false);
   const lastSavedRecordRef = useRef<string>('');
   const runKeyRef = useRef<string>('');
   const prevStartedRef = useRef<boolean>(false);
+  const prevTimeAttackLevelRef = useRef<number>(1);
   const pendingSaveRef = useRef<Promise<unknown> | null>(null);
   const leaderboardReqIdRef = useRef<number>(0);
   const leaderboardViewRef = useRef({
     show: false,
     mode: 'evolution' as GameMode,
     scope: 'world' as 'world' | 'mine',
+    biome: LEVEL_NAMES[0] as string,
+    car: 'ALL',
   });
   leaderboardViewRef.current = {
     show: showLeaderboard,
     mode: leaderboardMode,
     scope: leaderboardScope,
+    biome: leaderboardBiome,
+    car: leaderboardCar,
   };
 
   useEffect(() => {
@@ -224,6 +231,8 @@ export default function App() {
     mode: GameMode,
     scope: 'world' | 'mine' = leaderboardViewRef.current.scope,
     silent = false,
+    biomeName: string = leaderboardViewRef.current.biome,
+    carName: string = leaderboardViewRef.current.car,
   ) => {
     const reqId = ++leaderboardReqIdRef.current;
     if (!silent) {
@@ -238,11 +247,12 @@ export default function App() {
     }
     if (reqId !== leaderboardReqIdRef.current) return;
 
+    const filterOpts = mode === 'time_attack' ? { biomeName, carName } : undefined;
     let rows: LeaderboardEntry[] = [];
     if (scope === 'mine') {
-      rows = user ? await fetchMyTop5(user, mode) : [];
+      rows = user ? await fetchMyTop5(user, mode, filterOpts) : [];
     } else {
-      rows = await fetchWorldTop20(mode);
+      rows = await fetchWorldTop20(mode, filterOpts);
     }
     if (reqId !== leaderboardReqIdRef.current) return;
     setLeaderboard(rows);
@@ -361,9 +371,14 @@ export default function App() {
     }
   }, [hud.started, hud.missileHits, hud.nearMissCount, hud.speed, hud.level, hud.finished, hud.gameMode, unlockedBadges]);
 
-  // Track each distinct race run with a unique runKey
+  // Track each distinct race run (or Time Attack track switch) with a unique runKey
   useEffect(() => {
-    if (hud.started && !prevStartedRef.current) {
+    const trackChanged =
+      hud.started &&
+      hud.gameMode === 'time_attack' &&
+      prevStartedRef.current &&
+      hud.level !== prevTimeAttackLevelRef.current;
+    if ((hud.started && !prevStartedRef.current) || trackChanged) {
       runKeyRef.current =
         typeof crypto !== 'undefined' && crypto.randomUUID
           ? crypto.randomUUID()
@@ -371,7 +386,8 @@ export default function App() {
       lastSavedRecordRef.current = '';
     }
     prevStartedRef.current = hud.started;
-  }, [hud.started]);
+    prevTimeAttackLevelRef.current = hud.level;
+  }, [hud.started, hud.gameMode, hud.level]);
 
   // Save race progress & lap records to Supabase for signed-in users.
   // Only laps completed during THIS run count (never re-upload preloaded localStorage bestTime).
@@ -416,7 +432,7 @@ export default function App() {
       }
       const view = leaderboardViewRef.current;
       if (res.saved && view.show && view.mode === hud.gameMode) {
-        loadLeaderboard(hud.gameMode, view.scope, true);
+        loadLeaderboard(hud.gameMode, view.scope, true, view.biome, view.car);
       }
     });
   }, [
@@ -464,10 +480,12 @@ export default function App() {
 
   const openLeaderboard = (mode?: GameMode, scope: 'world' | 'mine' = leaderboardScope) => {
     const targetMode = mode ?? selectedMode;
+    const defaultBiome = hud.started ? hud.levelName || LEVEL_NAMES[0] : LEVEL_NAMES[selectedLevel];
     setLeaderboardMode(targetMode);
     setLeaderboardScope(scope);
+    setLeaderboardBiome(defaultBiome);
     setShowLeaderboard(true);
-    loadLeaderboard(targetMode, scope);
+    loadLeaderboard(targetMode, scope, false, defaultBiome, leaderboardCar);
   };
 
   const menuStateRef = useRef({
@@ -1683,13 +1701,53 @@ export default function App() {
                   className={`music-pill ${leaderboardMode === gm.id ? 'selected' : ''}`}
                   onClick={() => {
                     setLeaderboardMode(gm.id);
-                    loadLeaderboard(gm.id, leaderboardScope);
+                    loadLeaderboard(gm.id, leaderboardScope, false, leaderboardBiome, leaderboardCar);
                   }}
                 >
                   {gm.title}
                 </button>
               ))}
             </div>
+
+            {leaderboardMode === 'time_attack' && (
+              <div className="leaderboard-filters">
+                <label className="lb-filter-field">
+                  <span>PISTA</span>
+                  <select
+                    value={leaderboardBiome}
+                    onChange={(e) => {
+                      const nextBiome = e.target.value;
+                      setLeaderboardBiome(nextBiome);
+                      loadLeaderboard('time_attack', leaderboardScope, false, nextBiome, leaderboardCar);
+                    }}
+                  >
+                    {LEVEL_NAMES.map((name, idx) => (
+                      <option key={name} value={name}>
+                        {idx + 1}. {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="lb-filter-field">
+                  <span>AUTO</span>
+                  <select
+                    value={leaderboardCar}
+                    onChange={(e) => {
+                      const nextCar = e.target.value;
+                      setLeaderboardCar(nextCar);
+                      loadLeaderboard('time_attack', leaderboardScope, false, leaderboardBiome, nextCar);
+                    }}
+                  >
+                    <option value="ALL">TUTTE LE AUTO</option>
+                    {CAR_NAMES.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
 
             {leaderboardScope === 'world' && leaderboardMode === 'time_attack' && leaderboard.length > 0 && (() => {
               const rival = pickNextRival(leaderboard, user?.id);

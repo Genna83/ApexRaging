@@ -43,7 +43,7 @@ function insertCollider(grid: ColliderGrid, col: StaticCollider) {
 function hasNoCollisionFlag(obj: THREE.Object3D, stopAt: THREE.Object3D): boolean {
   let curr: THREE.Object3D | null = obj;
   while (curr && curr !== stopAt) {
-    if (curr.userData.noCollision || !curr.visible) return true;
+    if (curr.userData.noCollision || curr.userData.noMerge || !curr.visible) return true;
     curr = curr.parent;
   }
   return false;
@@ -60,9 +60,16 @@ const _localCenter = new THREE.Vector3();
 const _instMat = new THREE.Matrix4();
 const _combinedMat = new THREE.Matrix4();
 
+export interface SpawnExclusion {
+  x: number;
+  z: number;
+  radius: number;
+}
+
 export function buildEnvironmentColliders(
   environment: THREE.Group,
-  groundYAt: (x: number, z: number) => number,
+  surfaceYAt: (x: number, z: number) => number,
+  exclusions: SpawnExclusion[] = [],
 ): ColliderGrid {
   const grid: ColliderGrid = { cellSize: CELL_SIZE, cells: new Map() };
   environment.updateWorldMatrix(true, true);
@@ -109,15 +116,25 @@ export function buildEnvironmentColliders(
     const aabbHx = (maxX - minX) * 0.5;
     const aabbHz = (maxZ - minZ) * 0.5;
 
-    // Skip huge terrain/sky meshes or tiny decorative specks
+    const height = maxY - minY;
+    // Skip huge terrain/sky meshes; skip tiny flat specks (flowers/pebbles) while keeping tall thin poles (streetlights, posts, signs)
     if (aabbHx > 45 && aabbHz > 45) return;
-    if (aabbHx < 0.22 && aabbHz < 0.22) return;
+    if (aabbHx < 0.04 && aabbHz < 0.04) return;
+    if (aabbHx < 0.22 && aabbHz < 0.22 && height < 0.65) return;
 
-    const localGroundY = groundYAt(cx, cz);
-    // Flat ground markings / curbs / pads -> drivable
-    if (maxY <= localGroundY + 0.35) return;
+    // Never place a collider inside a player spawn / start-box exclusion zone
+    for (let i = 0; i < exclusions.length; i += 1) {
+      const ex = exclusions[i];
+      const dx = cx - ex.x;
+      const dz = cz - ex.z;
+      if (dx * dx + dz * dz < ex.radius * ex.radius) return;
+    }
+
+    const localSurfaceY = surfaceYAt(cx, cz);
+    // Flat ground markings / curbs / pads / finish tiles -> drivable
+    if (maxY <= localSurfaceY + 0.35) return;
     // Overhead arch beams, bridge roofs, clouds, airplanes -> drivable underneath
-    if (minY >= localGroundY + 2.35) return;
+    if (minY >= localSurfaceY + 2.35) return;
 
     const e = localMat.elements;
     const tilted = Math.abs(e[1]) > 0.45 || Math.abs(e[9]) > 0.45;
@@ -136,8 +153,7 @@ export function buildEnvironmentColliders(
       const hx = lx * scaleX;
       const hz = lz * scaleZ;
       if (isRoundType && Math.abs(hx - hz) < 0.28 * Math.max(hx, hz)) {
-        const radius = Math.max(hx, hz) * 0.84;
-        if (radius < 0.22) return;
+        const radius = Math.max(0.22, Math.max(hx, hz) * 0.84);
         insertCollider(grid, {
           x: cx,
           z: cz,
@@ -156,8 +172,8 @@ export function buildEnvironmentColliders(
       insertCollider(grid, {
         x: cx,
         z: cz,
-        hx,
-        hz,
+        hx: Math.max(hx, 0.22),
+        hz: Math.max(hz, 0.22),
         cos,
         sin,
         minY,

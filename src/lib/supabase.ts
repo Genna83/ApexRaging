@@ -176,6 +176,9 @@ export async function saveRunRecord(params: {
     { onConflict: 'user_id,run_key' },
   );
 
+  if (error) {
+    console.warn('[Apex] saveRunRecord failed:', error.message);
+  }
   return { saved: !error, error };
 }
 
@@ -238,7 +241,68 @@ export function pickNextRival(entries: LeaderboardEntry[], currentUserId?: strin
   return entries[entries.length - 1];
 }
 
-export async function fetchWorldTop20(gameMode: GameMode): Promise<LeaderboardEntry[]> {
+export interface LeaderboardFilterOptions {
+  biomeName?: string | null;
+  carName?: string | null;
+}
+
+export async function fetchWorldTop20(
+  gameMode: GameMode,
+  options?: LeaderboardFilterOptions,
+): Promise<LeaderboardEntry[]> {
+  if (gameMode === 'time_attack') {
+    let query = supabase
+      .from('race_records')
+      .select('id, user_id, game_mode, best_time_ms, total_time_ms, laps_completed, max_level, completed, biome_name, car_name, updated_at')
+      .eq('game_mode', 'time_attack')
+      .order('best_time_ms', { ascending: true })
+      .limit(120);
+
+    if (options?.biomeName) {
+      query = query.eq('biome_name', options.biomeName);
+    }
+    if (options?.carName && options.carName !== 'ALL') {
+      query = query.eq('car_name', options.carName);
+    }
+
+    const { data, error } = await query;
+    if (error || !data || data.length === 0) return [];
+
+    // Keep the fastest record per driver for the chosen track/car filter
+    const bestByUser = new Map<string, (typeof data)[number]>();
+    for (const row of data) {
+      if (!bestByUser.has(row.user_id)) {
+        bestByUser.set(row.user_id, row);
+        if (bestByUser.size >= 20) break;
+      }
+    }
+    const topRows = Array.from(bestByUser.values());
+    const userIds = topRows.map((r) => r.user_id);
+    const { data: profilesData } = await supabase
+      .from('profiles')
+      .select('id, display_name, avatar_url')
+      .in('id', userIds);
+
+    const profileMap = new Map<string, { display_name: string; avatar_url: string | null }>();
+    if (profilesData) {
+      for (const p of profilesData) {
+        profileMap.set(p.id as string, {
+          display_name: (p.display_name as string) || 'Pilota',
+          avatar_url: (p.avatar_url as string | null) ?? null,
+        });
+      }
+    }
+
+    return topRows.map((row) => {
+      const prof = profileMap.get(row.user_id);
+      return {
+        ...(row as Omit<LeaderboardEntry, 'display_name' | 'avatar_url'>),
+        display_name: prof?.display_name || 'Pilota',
+        avatar_url: prof?.avatar_url ?? null,
+      };
+    });
+  }
+
   let query = supabase
     .from('leaderboard_world')
     .select('id, user_id, game_mode, best_time_ms, total_time_ms, laps_completed, max_level, completed, biome_name, car_name, updated_at, display_name, avatar_url')
@@ -259,12 +323,25 @@ export async function fetchWorldTop20(gameMode: GameMode): Promise<LeaderboardEn
   return data as LeaderboardEntry[];
 }
 
-export async function fetchMyTop5(user: User, gameMode: GameMode): Promise<LeaderboardEntry[]> {
+export async function fetchMyTop5(
+  user: User,
+  gameMode: GameMode,
+  options?: LeaderboardFilterOptions,
+): Promise<LeaderboardEntry[]> {
   let query = supabase
     .from('race_records')
     .select('id, user_id, game_mode, best_time_ms, total_time_ms, laps_completed, max_level, completed, biome_name, car_name, updated_at')
     .eq('user_id', user.id)
     .eq('game_mode', gameMode);
+
+  if (gameMode === 'time_attack') {
+    if (options?.biomeName) {
+      query = query.eq('biome_name', options.biomeName);
+    }
+    if (options?.carName && options.carName !== 'ALL') {
+      query = query.eq('car_name', options.carName);
+    }
+  }
 
   if (gameMode === 'evolution') {
     query = query

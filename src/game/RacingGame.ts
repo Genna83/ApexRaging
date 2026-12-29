@@ -95,6 +95,8 @@ import { updateMarsAnimations } from './marsBiome';
 import { buildBiomeWorld, buildTransitionZone } from './worldBuilder';
 import { updateWorldPropAnimations } from './worldProps';
 
+const CIRCUIT_START_OFFSET_METERS = 12;
+
 export class RacingGame {
   private mount: HTMLElement;
   private onHud: (hud: HudState) => void;
@@ -1639,10 +1641,10 @@ export class RacingGame {
       this.clearSkidMarks();
       const preservedSpeed = this.player.speed;
       if (this.activeCircuit) {
-        const startPt = circuitPointAt(this.activeCircuit, 0, 0);
+        const startPt = circuitPointAt(this.activeCircuit, CIRCUIT_START_OFFSET_METERS, 0);
         this.player.group.position.copy(startPt.pos);
         this.player.heading = startPt.heading;
-        this.prevCircuitS = 0;
+        this.prevCircuitS = CIRCUIT_START_OFFSET_METERS;
       } else {
         this.player.group.position.copy(roadPoint(720));
         this.player.heading = roadHeading(720);
@@ -1658,6 +1660,9 @@ export class RacingGame {
       this.notice = `PAESAGGIO · ${nextTheme.name}`;
       this.noticeTimer = 2;
       if (this.gameMode === 'time_attack') {
+        this.lap = 1;
+        this.lapTimes = [];
+        this.lastGateTime = '00:00.000';
         this.lapStart = now;
         this.gateStart = now;
         this.ghostSamples = [];
@@ -1810,10 +1815,10 @@ export class RacingGame {
   private resetPlayer() {
     if (this.transitionActive) this.finishTransition();
     if (this.activeCircuit) {
-      const startPt = circuitPointAt(this.activeCircuit, 0, 0);
+      const startPt = circuitPointAt(this.activeCircuit, CIRCUIT_START_OFFSET_METERS, 0);
       this.player.group.position.copy(startPt.pos);
       this.player.heading = startPt.heading;
-      this.prevCircuitS = 0;
+      this.prevCircuitS = CIRCUIT_START_OFFSET_METERS;
     } else {
       this.player.group.position.copy(roadPoint(720));
       this.player.heading = roadHeading(720);
@@ -1947,10 +1952,10 @@ export class RacingGame {
     }
     this.resetCockpitLook();
     if (this.activeCircuit) {
-      const startPt = circuitPointAt(this.activeCircuit, 0, 0);
+      const startPt = circuitPointAt(this.activeCircuit, CIRCUIT_START_OFFSET_METERS, 0);
       this.player.group.position.copy(startPt.pos);
       this.player.heading = startPt.heading;
-      this.prevCircuitS = 0;
+      this.prevCircuitS = CIRCUIT_START_OFFSET_METERS;
     } else {
       this.player.group.position.copy(roadPoint(720));
       this.player.heading = roadHeading(720);
@@ -2549,6 +2554,7 @@ export class RacingGame {
         }
         this.ghostSamples = [];
         this.ghostRecordTimer = 0;
+        this.emitHud(true);
       }
       this.prevCircuitS = proj.s;
       car.wheels.forEach((wheel) => {

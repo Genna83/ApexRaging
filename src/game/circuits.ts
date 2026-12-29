@@ -581,7 +581,8 @@ function buildStartFinishGantry(circuit: CircuitData, theme: LevelTheme, target:
   for (let x = -8; x <= 8; x += 1) {
     for (let z = -1; z <= 1; z += 1) {
       const color = (Math.round(x) + Math.round(z)) % 2 === 0 ? 0xf4f1de : 0x151a20;
-      addBox(gate, [0.95, 0.04, 0.95], [x, 0.12, z], color, { basic: true });
+      const tile = addBox(gate, [0.95, 0.04, 0.95], [x, 0.12, z], color, { basic: true });
+      tile.userData.noCollision = true;
     }
   }
 
@@ -730,6 +731,15 @@ export function buildCircuitWorld(levelIndex: number, targetEnvironment: THREE.G
       break;
   }
 
-  buildEnvironmentColliders(targetEnvironment, (x, z) => circuitTerrainHeight(circuit, x, z));
+  const startPos = circuit.samples[0].pos;
+  buildEnvironmentColliders(
+    targetEnvironment,
+    (x, z) => {
+      const proj = projectOntoCircuit(circuit, x, z);
+      if (proj.distance <= circuit.halfWidth + 1.5) return proj.groundY + 0.12;
+      return circuitTerrainHeight(circuit, x, z);
+    },
+    [{ x: startPos.x, z: startPos.z, radius: 7 }],
+  );
   return circuit;
 }

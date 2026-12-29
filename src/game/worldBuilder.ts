@@ -20,6 +20,7 @@ import { buildMarsBiome } from './marsBiome';
 import { buildEnvironmentColliders } from './colliders';
 import {
   buildBiomeProp,
+  carGroundHeight,
   createForkBranchRibbon,
   createForkIslandMesh,
   createRoadRibbon,
@@ -481,7 +482,8 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
       for (let x = -6; x <= 6; x += 1) {
         for (let z = -1; z <= 1; z += 1) {
           const color = (Math.round(x) + Math.round(z)) % 2 === 0 ? 0xf4f1de : 0x151a20;
-          addBox(gate, [0.92, 0.04, 0.92], [x, 0.06, z], color, { basic: true });
+          const tile = addBox(gate, [0.92, 0.04, 0.92], [x, 0.06, z], color, { basic: true });
+          tile.userData.noCollision = true;
         }
       }
       for (const x of [-7.8, 7.8]) {
@@ -556,7 +558,11 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
 
     // Collapse all static light halos into 1 single THREE.Points draw call before static mesh merge!
     finalizeGlowHalos(targetEnvironment);
-    buildEnvironmentColliders(targetEnvironment, (x, z) => terrainHeight(x, z));
+    buildEnvironmentColliders(
+      targetEnvironment,
+      (x, z) => carGroundHeight(x, z),
+      [{ x: 0, z: 720, radius: 7 }],
+    );
     mergeStaticMeshes(targetEnvironment);
   } finally {
     setActiveRoadLevelIndex(previousRoadLevel);
