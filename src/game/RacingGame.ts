@@ -241,6 +241,11 @@ export class RacingGame {
   private rampContact: RoadHazard | null = null;
   private rampStuntRoll = 0;
   private massDriverLaunchCooldown = 0;
+  private earthWarpTimer = 0;
+  private earthWarpDuration = 2.6;
+  private earthWarpTargetLevel = 0;
+  private earthWarpStartPos = new THREE.Vector3();
+  private earthWarpEndPos = new THREE.Vector3();
   private boostCharge = 0;
   private boostActive = false;
   private slipstreamActive = false;
@@ -522,11 +527,20 @@ export class RacingGame {
     localX: number;
     localZ: number;
     deckY: number;
+    earthPos: THREE.Vector3;
+    heading: number;
   } | null {
     const envs = [this.environment, this.outgoingEnvironment, this.incomingEnvironment];
     for (const env of envs) {
       const md = env?.userData?.massDriver as
-        | { group: THREE.Group; trackCenterY: number; trackCenterZ: number; halfWidth: number; pitch: number }
+        | {
+            group: THREE.Group;
+            trackCenterY: number;
+            trackCenterZ: number;
+            halfWidth: number;
+            pitch: number;
+            earthPos: THREE.Vector3;
+          }
         | undefined;
       if (!env || !md) continue;
       md.group.updateWorldMatrix(true, false);
@@ -537,7 +551,13 @@ export class RacingGame {
           md.trackCenterY +
           (md.trackCenterZ - local.z) * Math.tan(md.pitch) +
           0.76;
-        return { localX: local.x, localZ: local.z, deckY };
+        return {
+          localX: local.x,
+          localZ: local.z,
+          deckY,
+          earthPos: md.earthPos,
+          heading: md.group.rotation.y,
+        };
       }
     }
     return null;
@@ -2344,6 +2364,44 @@ export class RacingGame {
 
   private updatePlayer(dt: number) {
     const car = this.player;
+    if (this.earthWarpTimer > 0) {
+      this.earthWarpTimer += dt;
+      const t = clamp(this.earthWarpTimer / this.earthWarpDuration, 0, 1);
+      const ease = t * t * (1.8 - 0.8 * t);
+      car.group.position.lerpVectors(this.earthWarpStartPos, this.earthWarpEndPos, ease);
+      car.group.position.y += Math.sin(t * Math.PI) * 14;
+      car.heading = Math.atan2(
+        -(this.earthWarpEndPos.x - this.earthWarpStartPos.x),
+        -(this.earthWarpEndPos.z - this.earthWarpStartPos.z),
+      );
+      car.group.rotation.y = car.heading;
+      car.group.rotation.x = 0.42;
+      car.group.rotation.z = t < 0.65 ? (t / 0.65) * Math.PI * 2 : 0;
+      car.speed = (this.playerMaxSpeed / 3.6) * (1.4 + t * 0.8);
+      this.turboTimer = 0.5;
+      this.boostActive = true;
+      this.fovPunch = 14 * t;
+      if (Math.random() < 0.65) {
+        this.spawnBoostFlame(car.group.position.clone(), car.heading);
+      }
+      if (t >= 1) {
+        this.earthWarpTimer = 0;
+        this.fovPunch = 0;
+        const targetLevel = this.earthWarpTargetLevel;
+        this.startGame({
+          gameMode: 'race',
+          startLevel: targetLevel,
+          startCar: this.carModelIndex,
+          carColor: this.customCarColor,
+          carNumber: this.customCarNumber,
+          raceLaps: this.raceTotalLaps,
+          raceDifficulty: this.raceDifficulty,
+        });
+        this.notice = `🌍 ATTERRAGGIO SULLA TERRA · GRAN PREMIO ${LEVELS[targetLevel].name}!`;
+        this.noticeTimer = 3.2;
+      }
+      return;
+    }
     this.previousPlayerPosition.copy(car.group.position);
     car.collisionCooldown = Math.max(0, car.collisionCooldown - dt);
     car.hazardCooldown = Math.max(0, car.hazardCooldown - dt);
@@ -3452,23 +3510,22 @@ export class RacingGame {
           this.noticeTimer = 0.8;
         }
       }
-      if (mdHit.localZ <= -51.5 && this.massDriverLaunchCooldown <= 0 && car.speed > 12) {
-        this.massDriverLaunchCooldown = 3.0;
-        car.verticalSpeed = Math.max(18.5, car.speed * 0.52);
-        car.airHeight = 0.36;
-        this.turboTimer = Math.max(this.turboTimer, 2.8);
+      if (mdHit.localZ <= -51.5 && this.massDriverLaunchCooldown <= 0 && car.speed > 12 && this.earthWarpTimer === 0) {
+        this.massDriverLaunchCooldown = 3.5;
+        // Pick a random Earth circuit (0..5: Bosco, Deserto, Montagna, Città, Antartide, Foresta Amazzonica)
+        const earthLevels = [0, 1, 2, 3, 4, 5];
+        const chosenEarth = earthLevels[Math.floor(Math.random() * earthLevels.length)];
+        this.earthWarpTargetLevel = chosenEarth;
+        this.earthWarpStartPos.copy(car.group.position);
+        this.earthWarpEndPos.copy(mdHit.earthPos);
+        this.earthWarpTimer = 0.01;
         this.boostCharge = 100;
-        this.rampStuntRoll = 0.01;
         this.spawnFirework();
         this.audio.playFireworkSound();
         this.audio.playBoostSound();
-        this.triggerImpactFeedback('turbo', 0.28, 7.5, 0.78, 0.35);
-        const bonus = this.registerComboAction('MASS DRIVER 360°', 2.0);
-        this.notice =
-          bonus > 0
-            ? `🛸 MASS DRIVER SPAZIALE ×${this.getComboMultiplier()} · +${bonus.toFixed(1)}s!`
-            : '🛸 EASTER EGG · MASS DRIVER LANCIO SPAZIALE!';
-        this.noticeTimer = 2.4;
+        this.triggerImpactFeedback('turbo', 0.3, 8.0, 0.85, 0.4);
+        this.notice = `🌍 CATAPULTA VERSO LA TERRA · DESTINAZIONE: ${LEVELS[chosenEarth].name}!`;
+        this.noticeTimer = 2.8;
       }
     }
     const isSuvCar = this.carModelIndex === 2;

@@ -1009,12 +1009,13 @@ export function buildMoonBiome(target: THREE.Group, random: () => number) {
     target.add(arch);
   }
 
-  // --- Electromagnetic Mass-Driver Launch Track ascending into space with pulsing cyan rings! ---
+  // --- Electromagnetic Mass-Driver Launch Track ascending toward Earth with pulsing cyan rings! ---
   {
     const pt = roadSidePoint(300, 1, 44);
     const md = new THREE.Group();
     md.position.set(pt.x, terrainHeight(pt.x, pt.z), pt.z);
-    md.rotation.y = -0.35;
+    const earthPos = new THREE.Vector3(140, 175, -280);
+    md.rotation.y = Math.atan2(-(earthPos.x - md.position.x), -(earthPos.z - md.position.z));
     md.userData.noCollision = true;
     const track = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.4, 72), sciFiMat);
     track.position.set(0, 15.0, -24);
@@ -1044,6 +1045,7 @@ export function buildMoonBiome(target: THREE.Group, random: () => number) {
       trackCenterZ: -24,
       halfWidth: 2.35,
       pitch: 0.42,
+      earthPos: new THREE.Vector3(140, 175, -280),
     };
   }
 
