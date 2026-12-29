@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import {
+  AI_DRIVER_NAMES,
   CameraMode,
   CAR_NAMES,
+  type ChampionshipStanding,
   GameMode,
   HudState,
   LEVEL_NAMES,
   MUSIC_TRACKS,
   MusicTrackId,
+  type RaceDifficulty,
   RacingGame,
   VirtualControl,
 } from './game';
@@ -162,6 +165,17 @@ export default function App() {
   const [selectedMusic, setSelectedMusic] = useState<MusicTrackId>('synthwave');
   const [selectedColor, setSelectedColor] = useState<string | null>(null);
   const [selectedNumber, setSelectedNumber] = useState<string>('07');
+  const [raceLaps, setRaceLaps] = useState<number>(3);
+  const [raceDifficulty, setRaceDifficulty] = useState<RaceDifficulty>('normal');
+  const [raceFormat, setRaceFormat] = useState<'single' | 'cup4' | 'champ8'>('single');
+  const [championship, setChampionship] = useState<{
+    active: boolean;
+    stages: number[];
+    currentIdx: number;
+    standings: ChampionshipStanding[];
+  }>({ active: false, stages: [], currentIdx: 0, standings: [] });
+  const [endTab, setEndTab] = useState<'race' | 'championship'>('race');
+  const championshipAppliedRef = useRef<string>('');
   const [unlockedBadges, setUnlockedBadges] = useState<string[]>([]);
   const [badgeToast, setBadgeToast] = useState<string>('');
   const [menuRow, setMenuRow] = useState<MenuRow>('mode');
@@ -414,6 +428,7 @@ export default function App() {
     if (hud.gameMode === 'evolution') {
       if (lapCandidates.length === 0 && !isEnd) return;
     } else if (hud.gameMode === 'race') {
+      if (hud.totalLaps !== 3) return;
       if (!hud.finished && lapCandidates.length === 0) return;
     } else if (lapCandidates.length === 0) {
       return;
@@ -460,7 +475,41 @@ export default function App() {
     hud.carName,
     hud.time,
     hud.runTimeMs,
+    hud.totalLaps,
   ]);
+
+  useEffect(() => {
+    if (
+      !hud.finished ||
+      hud.gameMode !== 'race' ||
+      !hud.raceStandings ||
+      !championship.active ||
+      !runKeyRef.current
+    ) {
+      return;
+    }
+    const key = `${runKeyRef.current}:${championship.currentIdx}`;
+    if (championshipAppliedRef.current === key) return;
+    championshipAppliedRef.current = key;
+    setEndTab('race');
+    setChampionship((prev) => {
+      if (!prev.active) return prev;
+      const byName = new Map(hud.raceStandings!.map((r) => [r.name, r]));
+      const updated = prev.standings.map((s) => {
+        const res = byName.get(s.name);
+        if (!res) return s;
+        return {
+          ...s,
+          points: s.points + res.points,
+          wins: s.wins + (res.position === 1 ? 1 : 0),
+          podiums: s.podiums + (res.position <= 3 ? 1 : 0),
+          lastRacePoints: res.points,
+        };
+      });
+      updated.sort((a, b) => b.points - a.points || b.wins - a.wins);
+      return { ...prev, standings: updated };
+    });
+  }, [hud.finished, hud.gameMode, hud.raceStandings, championship.active, championship.currentIdx]);
 
   const handleGoogleSignIn = async () => {
     setAuthBusy(true);
@@ -719,6 +768,37 @@ export default function App() {
     const colorNum = selectedColor ? parseInt(selectedColor.replace('#', ''), 16) : null;
     const raceNum = Math.max(1, Math.min(99, parseInt(selectedNumber, 10) || 7));
     gameRef.current?.setOpponentGhost(null);
+    if (selectedMode === 'race' && raceFormat !== 'single') {
+      const stageCount = raceFormat === 'cup4' ? 4 : LEVEL_NAMES.length;
+      const stages = Array.from({ length: stageCount }, (_, idx) => (selectedLevel + idx) % LEVEL_NAMES.length);
+      const initialStandings: ChampionshipStanding[] = ['TU', ...AI_DRIVER_NAMES].map((name) => ({
+        name,
+        isPlayer: name === 'TU',
+        points: 0,
+        wins: 0,
+        podiums: 0,
+        lastRacePoints: 0,
+      }));
+      championshipAppliedRef.current = '';
+      setEndTab('race');
+      setChampionship({ active: true, stages, currentIdx: 0, standings: initialStandings });
+      gameRef.current?.startGame({
+        gameMode: 'race',
+        startLevel: stages[0],
+        startCar: selectedCar,
+        musicTrack: selectedMusic,
+        carColor: Number.isFinite(colorNum) ? colorNum : null,
+        carNumber: raceNum,
+        raceLaps,
+        raceDifficulty,
+        isChampionship: true,
+        championshipStage: 0,
+        championshipTotalStages: stages.length,
+      });
+      return;
+    }
+    setChampionship({ active: false, stages: [], currentIdx: 0, standings: [] });
+    setEndTab('race');
     gameRef.current?.startGame({
       gameMode: selectedMode,
       startLevel: selectedMode === 'evolution' ? 0 : selectedLevel,
@@ -726,6 +806,35 @@ export default function App() {
       musicTrack: selectedMusic,
       carColor: Number.isFinite(colorNum) ? colorNum : null,
       carNumber: raceNum,
+      raceLaps: selectedMode === 'race' ? raceLaps : undefined,
+      raceDifficulty: selectedMode === 'race' ? raceDifficulty : undefined,
+    });
+  };
+
+  const nextChampionshipStage = () => {
+    const nextIdx = championship.currentIdx + 1;
+    if (!championship.active || nextIdx >= championship.stages.length) return;
+    const colorNum = selectedColor ? parseInt(selectedColor.replace('#', ''), 16) : null;
+    const raceNum = Math.max(1, Math.min(99, parseInt(selectedNumber, 10) || 7));
+    runKeyRef.current =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    lastSavedRecordRef.current = '';
+    setEndTab('race');
+    setChampionship((prev) => ({ ...prev, currentIdx: nextIdx }));
+    gameRef.current?.startGame({
+      gameMode: 'race',
+      startLevel: championship.stages[nextIdx],
+      startCar: selectedCar,
+      musicTrack: selectedMusic,
+      carColor: Number.isFinite(colorNum) ? colorNum : null,
+      carNumber: raceNum,
+      raceLaps,
+      raceDifficulty,
+      isChampionship: true,
+      championshipStage: nextIdx,
+      championshipTotalStages: championship.stages.length,
     });
   };
 
@@ -978,7 +1087,7 @@ export default function App() {
                   </select>
                 </label>
                 <label className={`picker-field ${menuRow === 'level' ? 'pad-focus' : ''}`}>
-                  <span>PAESAGGIO</span>
+                  <span>{selectedMode === 'race' && raceFormat !== 'single' ? 'TAPPA 1' : 'PAESAGGIO'}</span>
                   <select
                     value={selectedLevel}
                     onChange={(e) => setSelectedLevel(Number(e.target.value))}
@@ -990,6 +1099,73 @@ export default function App() {
                     ))}
                   </select>
                 </label>
+              </div>
+            )}
+
+            {selectedMode === 'race' && (
+              <div className="gp-options panel">
+                <div className="gp-option-group">
+                  <span>FORMATO</span>
+                  <div className="music-pills">
+                    <button
+                      type="button"
+                      className={`music-pill ${raceFormat === 'single' ? 'selected' : ''}`}
+                      onClick={() => setRaceFormat('single')}
+                    >
+                      GARA SINGOLA
+                    </button>
+                    <button
+                      type="button"
+                      className={`music-pill ${raceFormat === 'cup4' ? 'selected' : ''}`}
+                      onClick={() => setRaceFormat('cup4')}
+                    >
+                      🏆 COPPA 4 GARE
+                    </button>
+                    <button
+                      type="button"
+                      className={`music-pill ${raceFormat === 'champ8' ? 'selected' : ''}`}
+                      onClick={() => setRaceFormat('champ8')}
+                    >
+                      👑 CAMPIONATO 8
+                    </button>
+                  </div>
+                </div>
+                <div className="gp-option-row">
+                  <div className="gp-option-group">
+                    <span>GIRI</span>
+                    <div className="music-pills">
+                      {[3, 5, 10].map((laps) => (
+                        <button
+                          key={laps}
+                          type="button"
+                          className={`music-pill ${raceLaps === laps ? 'selected' : ''}`}
+                          onClick={() => setRaceLaps(laps)}
+                        >
+                          {laps}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="gp-option-group">
+                    <span>DIFFICOLTÀ AI</span>
+                    <div className="music-pills">
+                      {([
+                        { id: 'easy', label: 'FACILE' },
+                        { id: 'normal', label: 'PRO' },
+                        { id: 'pro', label: 'LEGGENDA' },
+                      ] as const).map((d) => (
+                        <button
+                          key={d.id}
+                          type="button"
+                          className={`music-pill ${raceDifficulty === d.id ? 'selected' : ''}`}
+                          onClick={() => setRaceDifficulty(d.id)}
+                        >
+                          {d.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 
@@ -1265,11 +1441,28 @@ export default function App() {
                   <strong className="countdown">{hud.time}</strong>
                 )}
                 <div className="timer">
-                  {hud.bestTime
-                    ? `BEST ${hud.bestTime}`
-                    : hud.gameMode === 'time_attack'
-                      ? `GIRO ${hud.lap} · ${Math.round(hud.gateProgress * 100)}%`
-                      : `LV ${String(hud.level || 1).padStart(2, '0')} · ${hud.time}`}
+                  {hud.gameMode === 'race' ? (
+                    <>
+                      {hud.gapAhead && <span className="gp-gap ahead">▲ {hud.gapAhead}</span>}
+                      {hud.gapAhead && hud.gapBehind && ' · '}
+                      {hud.gapBehind && <span className="gp-gap behind">▼ {hud.gapBehind}</span>}
+                      {(hud.gapAhead || hud.gapBehind) && hud.fastestLapTime && ' · '}
+                      {hud.fastestLapTime && (
+                        <span className={hud.playerHasFastestLap ? 'gp-fl purple' : 'gp-fl'}>
+                          ⚡ {hud.fastestLapTime}
+                        </span>
+                      )}
+                      {!hud.gapAhead && !hud.gapBehind && !hud.fastestLapTime && (
+                        <>GRIGLIA · {hud.totalLaps} GIRI</>
+                      )}
+                    </>
+                  ) : hud.bestTime ? (
+                    `BEST ${hud.bestTime}`
+                  ) : hud.gameMode === 'time_attack' ? (
+                    `GIRO ${hud.lap} · ${Math.round(hud.gateProgress * 100)}%`
+                  ) : (
+                    `LV ${String(hud.level || 1).padStart(2, '0')} · ${hud.time}`
+                  )}
                   {hud.qualityTier === 'low' && <span className="eco-badge"> · ECO</span>}
                 </div>
               </div>
@@ -1344,6 +1537,7 @@ export default function App() {
                   ))}
                 </div>
                 <strong>{hud.raceCountdown}</strong>
+                <small className="start-boost-hint">TIENI GAS (W / ↑) PER PARTENZA RAZZO!</small>
               </div>
             )}
             {hud.sharpTurn && !hud.showForkPrompt && hud.raceCountdown === 0 && (
@@ -1355,7 +1549,9 @@ export default function App() {
               <div className="level-banner panel" role="status">
                 <span>
                   {hud.gameMode === 'race'
-                    ? `GRAN PREMIO · ${hud.totalLaps} GIRI`
+                    ? hud.isChampionship
+                      ? `COPPA · TAPPA ${(hud.championshipStage ?? 0) + 1}/${hud.championshipTotalStages} · ${hud.totalLaps} GIRI`
+                      : `GRAN PREMIO · ${hud.totalLaps} GIRI`
                     : hud.gameMode === 'time_attack'
                       ? 'CIRCUITO TIME ATTACK'
                       : `PAESAGGIO ${hud.level || 1}/8`}
@@ -1673,10 +1869,12 @@ export default function App() {
 
           {(hud.gameOver || hud.finished) && (
             <div className={`end-overlay ${hud.finished ? 'finale' : 'game-over'}`} role="dialog" aria-modal="true">
-              <section className="end-card panel">
+              <section className={`end-card panel ${hud.gameMode === 'race' ? 'end-card-gp' : ''}`}>
                 <span className="panel-label">
                   {hud.gameMode === 'race'
-                    ? `GRAN PREMIO · ${hud.levelName}`
+                    ? hud.isChampionship
+                      ? `COPPA · TAPPA ${(hud.championshipStage ?? 0) + 1}/${hud.championshipTotalStages} · ${hud.levelName}`
+                      : `GRAN PREMIO · ${hud.levelName}`
                     : hud.finished
                       ? 'FORMULA 1 COMPLETATA'
                       : 'SFIDA TERMINATA'}
@@ -1704,7 +1902,67 @@ export default function App() {
                     <p className="credits">
                       TEMPO TOTALE: {formatRecordMs(hud.runTimeMs)}
                       {hud.lapTimes.length > 0 && ` · BEST GIRO: ${hud.lapTimes.slice().sort()[0]}`}
+                      {hud.fastestLapTime && (
+                        <> · <span className="gp-fl purple">⚡ FL: {hud.fastestLapTime} ({hud.fastestLapHolder})</span></>
+                      )}
                     </p>
+
+                    {championship.active && (
+                      <div className="gp-end-tabs">
+                        <button
+                          type="button"
+                          className={`music-pill ${endTab === 'race' ? 'selected' : ''}`}
+                          onClick={() => setEndTab('race')}
+                        >
+                          🏁 ORDINE D'ARRIVO
+                        </button>
+                        <button
+                          type="button"
+                          className={`music-pill ${endTab === 'championship' ? 'selected' : ''}`}
+                          onClick={() => setEndTab('championship')}
+                        >
+                          🏆 CLASSIFICA COPPA
+                        </button>
+                      </div>
+                    )}
+
+                    {endTab === 'race' && hud.raceStandings && hud.raceStandings.length > 0 && (
+                      <div className="gp-standings-table">
+                        {hud.raceStandings.map((row) => {
+                          const isFl = hud.fastestLapHolder === row.name;
+                          return (
+                            <div key={row.name} className={`gp-standing-row ${row.isPlayer ? 'me' : ''}`}>
+                              <span className="gp-pos">P{row.position}</span>
+                              <strong className="gp-name">
+                                {row.name} {isFl && <span className="gp-fl-badge" title="Giro Veloce">⚡</span>}
+                              </strong>
+                              <span className="gp-time">
+                                {row.position === 1 && row.totalTimeMs !== null
+                                  ? formatRecordMs(row.totalTimeMs)
+                                  : `+${(row.gapMs / 1000).toFixed(2)}s`}
+                              </span>
+                              <span className="gp-pts">+{row.points} PT</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {endTab === 'championship' && championship.active && (
+                      <div className="gp-standings-table">
+                        {championship.standings.map((row, idx) => (
+                          <div key={row.name} className={`gp-standing-row ${row.isPlayer ? 'me' : ''}`}>
+                            <span className="gp-pos">#{idx + 1}</span>
+                            <strong className="gp-name">
+                              {row.name}
+                              {row.wins > 0 && <small className="gp-wins"> · {row.wins}V</small>}
+                            </strong>
+                            <span className="gp-time">+{row.lastRacePoints}</span>
+                            <span className="gp-pts">{row.points} PT</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </>
                 ) : hud.finished ? (
                   <>
@@ -1717,9 +1975,15 @@ export default function App() {
                   <p>Il countdown è terminato. Riprova per riprendere la sfida.</p>
                 )}
                 <div className="end-actions">
-                  <button className="restart-button" onClick={restart}>
-                    RIPARTI <kbd>{hud.gamepadConnected ? 'A' : 'R'}</kbd>
-                  </button>
+                  {hud.gameMode === 'race' && championship.active && championship.currentIdx + 1 < championship.stages.length ? (
+                    <button className="restart-button" onClick={nextChampionshipStage}>
+                      PROSSIMA GARA ({championship.currentIdx + 2}/{championship.stages.length}) →
+                    </button>
+                  ) : (
+                    <button className="restart-button" onClick={restart}>
+                      RIPARTI <kbd>{hud.gamepadConnected ? 'A' : 'R'}</kbd>
+                    </button>
+                  )}
                   <button className="restart-button secondary" onClick={() => openLeaderboard(hud.gameMode)}>
                     🏆 TOP 20
                   </button>

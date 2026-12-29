@@ -2,9 +2,29 @@ import * as THREE from 'three';
 
 export type CameraMode = 'chase' | 'orbit' | 'cockpit';
 export type GameMode = 'evolution' | 'race' | 'free' | 'time_attack';
+export type RaceDifficulty = 'easy' | 'normal' | 'pro';
 export type VirtualControl = 'accelerate' | 'brake' | 'left' | 'right' | 'handbrake' | 'boost' | 'fire';
 export type PowerUpType = 'turbo' | 'ghost' | 'missile';
 export type MusicTrackId = 'synthwave' | 'lofi_chill' | 'cyber_f1' | 'cosmic' | 'off';
+
+export interface RaceStandingEntry {
+  name: string;
+  isPlayer: boolean;
+  position: number;
+  totalTimeMs: number | null;
+  gapMs: number;
+  bestLapMs: number | null;
+  points: number;
+}
+
+export interface ChampionshipStanding {
+  name: string;
+  isPlayer: boolean;
+  points: number;
+  wins: number;
+  podiums: number;
+  lastRacePoints: number;
+}
 
 export const MUSIC_TRACKS: { id: MusicTrackId; name: string; desc: string }[] = [
   { id: 'synthwave', name: 'SYNTHWAVE 80s', desc: 'Beat retro OutRun · basso pulsante e arpeggi luminosi' },
@@ -21,6 +41,11 @@ export interface StartOptions {
   musicTrack?: MusicTrackId;
   carColor?: number | null;
   carNumber?: number;
+  raceLaps?: number;
+  raceDifficulty?: RaceDifficulty;
+  isChampionship?: boolean;
+  championshipStage?: number;
+  championshipTotalStages?: number;
 }
 
 export interface MinimapState {
@@ -90,6 +115,16 @@ export interface HudState {
   comboProgress?: number;
   comboLabel?: string;
   opponentGhostName?: string | null;
+  raceDifficulty?: RaceDifficulty;
+  gapAhead?: string | null;
+  gapBehind?: string | null;
+  fastestLapTime?: string | null;
+  fastestLapHolder?: string | null;
+  playerHasFastestLap?: boolean;
+  raceStandings?: RaceStandingEntry[];
+  isChampionship?: boolean;
+  championshipStage?: number;
+  championshipTotalStages?: number;
   minimap: MinimapState;
 }
 

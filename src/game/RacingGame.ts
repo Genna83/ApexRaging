@@ -74,9 +74,11 @@ import {
   MinimapState,
   MUSIC_TRACKS,
   MusicTrackId,
-    Particle,
+  Particle,
   PowerUpType,
   RaceCar,
+  RaceDifficulty,
+  RaceStandingEntry,
   ROAD_END_Z,
   ROAD_HALF_WIDTH,
   ROAD_START_Z,
@@ -97,7 +99,17 @@ import { updateWorldPropAnimations } from './worldProps';
 
 const CIRCUIT_START_OFFSET_METERS = 12;
 const RACE_AI_COUNT = 7;
-const RACE_TOTAL_LAPS = 3;
+const DEFAULT_RACE_LAPS = 3;
+const F1_POINTS = [25, 18, 15, 12, 10, 8, 6, 4];
+export const AI_DRIVER_NAMES = [
+  'L. ROSSI',
+  'M. VERSTAPPEN',
+  'K. TANAKA',
+  'E. MOREAU',
+  'S. VANCE',
+  'A. KONIG',
+  'D. SILVA',
+];
 
 export class RacingGame {
   private mount: HTMLElement;
@@ -121,6 +133,19 @@ export class RacingGame {
   private aiCircuitLap: number[] = [];
   private aiTurboTimers: number[] = [];
   private aiGhostTimers: number[] = [];
+  private aiGhostVisuals: boolean[] = [];
+  private aiLapStartMs: number[] = [];
+  private aiBestLapMs: (number | null)[] = [];
+  private aiFinishTimeMs: (number | null)[] = [];
+  private playerBestLapMs: number | null = null;
+  private fastestLapMs: number | null = null;
+  private fastestLapHolder: string | null = null;
+  private raceTotalLaps = DEFAULT_RACE_LAPS;
+  private raceDifficulty: RaceDifficulty = 'normal';
+  private isChampionship = false;
+  private championshipStage = 0;
+  private championshipTotalStages = 0;
+  private raceStandingsCache: RaceStandingEntry[] = [];
   private raceCountdown = 0;
   private lastStartLightStep = 0;
   private racePosition = 1;
@@ -696,6 +721,11 @@ export class RacingGame {
     this.gameMode = options.gameMode;
     this.startLevel = clamp(options.startLevel, 0, LEVELS.length - 1);
     this.startCar = clamp(options.startCar, 0, CAR_MODELS.length - 1);
+    this.raceTotalLaps = clamp(Math.round(options.raceLaps ?? DEFAULT_RACE_LAPS), 1, 20);
+    this.raceDifficulty = options.raceDifficulty ?? 'normal';
+    this.isChampionship = !!options.isChampionship;
+    this.championshipStage = options.championshipStage ?? 0;
+    this.championshipTotalStages = options.championshipTotalStages ?? 0;
     if (options.carColor !== undefined) {
       this.customCarColor = options.carColor;
     }
@@ -821,13 +851,19 @@ export class RacingGame {
     const maxSpeed = CAR_MODELS[this.carModelIndex].maxSpeed / 3.6;
     const turboMult = (this.aiTurboTimers[index] ?? 0) > 0 ? 1.32 : 1;
     if (this.gameMode === 'race' && this.activeCircuit) {
-      const baseRatio = 0.9 + (index % RACE_AI_COUNT) * 0.017;
+      const diffCfg =
+        this.raceDifficulty === 'easy'
+          ? { base: 0.78, step: 0.015, minRub: -0.09, maxRub: 0.07, div: 180, minClamp: 0.70, maxClamp: 0.96 }
+          : this.raceDifficulty === 'pro'
+            ? { base: 0.97, step: 0.016, minRub: -0.04, maxRub: 0.15, div: 140, minClamp: 0.90, maxClamp: 1.12 }
+            : { base: 0.90, step: 0.017, minRub: -0.06, maxRub: 0.11, div: 160, minClamp: 0.82, maxClamp: 1.06 };
+      const baseRatio = diffCfg.base + (index % RACE_AI_COUNT) * diffCfg.step;
       const len = this.activeCircuit.totalLength;
       const playerProg = (this.lap - 1) * len + this.prevCircuitS;
       const aiProg = (this.aiCircuitLap[index] ?? 0) * len + (this.aiCircuitS[index] ?? 0);
       const gap = playerProg - aiProg; // >0 means player is ahead
-      const rubber = clamp(gap / 160, -0.06, 0.11);
-      return maxSpeed * clamp(baseRatio + rubber, 0.82, 1.06) * turboMult;
+      const rubber = clamp(gap / diffCfg.div, diffCfg.minRub, diffCfg.maxRub);
+      return maxSpeed * clamp(baseRatio + rubber, diffCfg.minClamp, diffCfg.maxClamp) * turboMult;
     }
     return maxSpeed * (0.48 + (index % 4) * 0.07) * turboMult;
   }
@@ -1712,6 +1748,14 @@ export class RacingGame {
       this.previousPlayerPosition.copy(this.player.group.position);
       this.aiTurboTimers = [];
       this.aiGhostTimers = [];
+      this.aiGhostVisuals = [];
+      this.aiLapStartMs = [];
+      this.aiBestLapMs = [];
+      this.aiFinishTimeMs = [];
+      this.playerBestLapMs = null;
+      this.fastestLapMs = null;
+      this.fastestLapHolder = null;
+      this.raceStandingsCache = [];
       this.refreshAiCars(true);
       this.resetCamera(this.mode === 'cockpit' ? 'chase' : this.mode);
       this.notice = `PAESAGGIO · ${nextTheme.name}`;
@@ -1937,6 +1981,14 @@ export class RacingGame {
     this.runStart = now;
     this.aiTurboTimers = [];
     this.aiGhostTimers = [];
+    this.aiGhostVisuals = [];
+    this.aiLapStartMs = [];
+    this.aiBestLapMs = [];
+    this.aiFinishTimeMs = [];
+    this.playerBestLapMs = null;
+    this.fastestLapMs = null;
+    this.fastestLapHolder = null;
+    this.raceStandingsCache = [];
     this.lastGateTime = '00:00.000';
     this.lapTimes = [];
     this.timeRemaining = 45;
@@ -2628,10 +2680,18 @@ export class RacingGame {
         this.lapStart = now;
         this.gateStart = now;
         if (this.gameMode === 'race') {
-          if (this.lap > RACE_TOTAL_LAPS) {
+          if (this.playerBestLapMs === null || lapMs < this.playerBestLapMs) {
+            this.playerBestLapMs = lapMs;
+          }
+          if (this.fastestLapMs === null || lapMs < this.fastestLapMs) {
+            this.fastestLapMs = lapMs;
+            this.fastestLapHolder = 'TU';
+          }
+          if (this.lap > this.raceTotalLaps) {
             this.racePosition = this.computeRacePosition();
-            this.lap = RACE_TOTAL_LAPS;
+            this.lap = this.raceTotalLaps;
             this.finished = true;
+            this.raceStandingsCache = this.computeRaceStandings(now);
             this.player.speed = 0;
             this.aiCars.forEach((ai) => { ai.speed = 0; });
             if (this.racePosition <= 3) {
@@ -2646,7 +2706,7 @@ export class RacingGame {
             this.emitHud(true);
             return;
           }
-          this.notice = `GIRO ${this.lap}/${RACE_TOTAL_LAPS} · ${lapFormatted}`;
+          this.notice = `GIRO ${this.lap}/${this.raceTotalLaps} · ${lapFormatted}`;
           this.noticeTimer = 2.0;
           this.audio.playGateSound();
         } else if (this.bestTimeMs === null || lapMs < this.bestTimeMs) {
@@ -2774,11 +2834,108 @@ export class RacingGame {
     const playerProg = (this.lap - 1) * len + this.prevCircuitS;
     let rank = 1;
     for (let i = 0; i < this.aiCars.length; i += 1) {
+      const aiFin = this.aiFinishTimeMs[i] ?? null;
+      if (aiFin !== null) {
+        rank += 1;
+        continue;
+      }
       const aiProg = (this.aiCircuitLap[i] ?? 0) * len + (this.aiCircuitS[i] ?? 0);
       if (aiProg > playerProg) rank += 1;
     }
     this.racePosition = rank;
     return rank;
+  }
+
+  private computeRaceGaps(): { gapAhead: string | null; gapBehind: string | null } {
+    if (this.gameMode !== 'race' || !this.activeCircuit || this.raceCountdown > 0 || this.lap === 0) {
+      return { gapAhead: null, gapBehind: null };
+    }
+    const len = this.activeCircuit.totalLength;
+    const playerProg = (this.lap - 1) * len + this.prevCircuitS;
+    let minAheadDist = Infinity;
+    let minBehindDist = Infinity;
+    for (let i = 0; i < this.aiCars.length; i += 1) {
+      const aiProg = (this.aiCircuitLap[i] ?? 0) * len + (this.aiCircuitS[i] ?? 0);
+      const diff = aiProg - playerProg;
+      if (diff > 0.5 && diff < minAheadDist) {
+        minAheadDist = diff;
+      } else if (diff < -0.5 && -diff < minBehindDist) {
+        minBehindDist = -diff;
+      }
+    }
+    const refSpeed = Math.max(20, this.player.speed);
+    const fmt = (dist: number, sign: '+' | '-') => {
+      const sec = dist / refSpeed;
+      return sec >= 60 ? `${sign}${(sec / 60).toFixed(1)}m` : `${sign}${sec.toFixed(1)}s`;
+    };
+    return {
+      gapAhead: Number.isFinite(minAheadDist) ? fmt(minAheadDist, '+') : null,
+      gapBehind: Number.isFinite(minBehindDist) ? fmt(minBehindDist, '-') : null,
+    };
+  }
+
+  private computeRaceStandings(nowMs: number): RaceStandingEntry[] {
+    if (!this.activeCircuit) return [];
+    const len = this.activeCircuit.totalLength;
+    const totalRaceDist = this.raceTotalLaps * len;
+    const playerTimeMs = Math.max(0, Math.round(nowMs - this.runStart));
+    const refSpeed = Math.max(28, (CAR_MODELS[this.carModelIndex].maxSpeed / 3.6) * 0.85);
+
+    interface RawEntry {
+      name: string;
+      isPlayer: boolean;
+      finished: boolean;
+      totalTimeMs: number | null;
+      progress: number;
+      bestLapMs: number | null;
+    }
+
+    const entries: RawEntry[] = [
+      {
+        name: 'TU',
+        isPlayer: true,
+        finished: this.finished,
+        totalTimeMs: this.finished ? playerTimeMs : null,
+        progress: this.finished ? totalRaceDist : (this.lap - 1) * len + this.prevCircuitS,
+        bestLapMs: this.playerBestLapMs,
+      },
+    ];
+
+    for (let i = 0; i < this.aiCars.length; i += 1) {
+      const aiFin = this.aiFinishTimeMs[i] ?? null;
+      const aiProg = (this.aiCircuitLap[i] ?? 0) * len + (this.aiCircuitS[i] ?? 0);
+      const estTotalMs =
+        aiFin !== null
+          ? Math.round(aiFin)
+          : Math.round(playerTimeMs + ((totalRaceDist - aiProg) / refSpeed) * 1000);
+      entries.push({
+        name: AI_DRIVER_NAMES[i % AI_DRIVER_NAMES.length],
+        isPlayer: false,
+        finished: aiFin !== null,
+        totalTimeMs: estTotalMs,
+        progress: aiFin !== null ? totalRaceDist : aiProg,
+        bestLapMs: this.aiBestLapMs[i] ?? null,
+      });
+    }
+
+    entries.sort((a, b) => {
+      if (a.finished && b.finished) {
+        return (a.totalTimeMs ?? 0) - (b.totalTimeMs ?? 0);
+      }
+      if (a.finished !== b.finished) return a.finished ? -1 : 1;
+      return b.progress - a.progress;
+    });
+
+    const leaderMs = entries[0]?.totalTimeMs ?? 0;
+    return entries.map((entry, idx) => ({
+      name: entry.name,
+      isPlayer: entry.isPlayer,
+      position: idx + 1,
+      totalTimeMs: entry.totalTimeMs,
+      gapMs: idx === 0 || entry.totalTimeMs === null ? 0 : Math.max(0, entry.totalTimeMs - leaderMs),
+      bestLapMs: entry.bestLapMs,
+      points: F1_POINTS[idx] ?? 0,
+    }));
   }
 
   private computeSharpTurn(): 'left' | 'right' | null {
@@ -2811,7 +2968,22 @@ export class RacingGame {
       car.hazardCooldown = Math.max(0, car.hazardCooldown - dt);
       const len = this.activeCircuit.totalLength;
       const biome = LEVELS[this.levelIndex].physics;
-      const desiredSpeed = this.getAiSpeed(index);
+      let desiredSpeed = this.getAiSpeed(index);
+      if (this.gameMode === 'race') {
+        // Look ahead along circuit curvature so AI brakes into tight hairpins and accelerates out.
+        const samples = this.activeCircuit.samples;
+        const count = samples.length;
+        const stepLen = len / count;
+        const curIdx = Math.floor(((this.aiCircuitS[index] ?? 0) / len) * count);
+        const lookStart = Math.round(12 / stepLen);
+        const lookEnd = Math.round(62 / stepLen);
+        let curvSum = 0;
+        for (let k = lookStart; k <= lookEnd; k += 1) {
+          curvSum += Math.abs(samples[(curIdx + k) % count].curvature);
+        }
+        const cornerFactor = clamp(1 - curvSum * 0.42, 0.56, 1.0);
+        desiredSpeed *= cornerFactor;
+      }
       if (car.spinTimer > 0) {
         car.spinTimer = Math.max(0, car.spinTimer - dt);
         car.heading += car.spinDirection * dt * 7.5 * Math.min(1, car.spinTimer * 2);
@@ -2866,7 +3038,32 @@ export class RacingGame {
       const prevS = this.aiCircuitS[index] ?? 0;
       const nextRaw = prevS + car.speed * dt;
       if (nextRaw >= len) {
-        this.aiCircuitLap[index] = (this.aiCircuitLap[index] ?? 0) + 1;
+        const nextLap = (this.aiCircuitLap[index] ?? 0) + 1;
+        this.aiCircuitLap[index] = nextLap;
+        if (this.gameMode === 'race') {
+          const now = performance.now();
+          if (nextLap === 0) {
+            // Crossed start line to begin Lap 1
+            this.aiLapStartMs[index] = now;
+          } else if (nextLap >= 1) {
+            const lapStart = this.aiLapStartMs[index] ?? this.runStart;
+            const aiLapMs = now - lapStart;
+            this.aiLapStartMs[index] = now;
+            if (aiLapMs > 3000) {
+              const prevBest = this.aiBestLapMs[index] ?? null;
+              if (prevBest === null || aiLapMs < prevBest) {
+                this.aiBestLapMs[index] = aiLapMs;
+              }
+              if (this.fastestLapMs === null || aiLapMs < this.fastestLapMs) {
+                this.fastestLapMs = aiLapMs;
+                this.fastestLapHolder = AI_DRIVER_NAMES[index % AI_DRIVER_NAMES.length];
+              }
+            }
+            if (nextLap >= this.raceTotalLaps && (this.aiFinishTimeMs[index] ?? null) === null) {
+              this.aiFinishTimeMs[index] = now - this.runStart;
+            }
+          }
+        }
       }
       this.aiCircuitS[index] = (nextRaw + len) % len;
       const target = circuitPointAt(this.activeCircuit, this.aiCircuitS[index], car.lane);
@@ -3815,6 +4012,7 @@ export class RacingGame {
       zPos < 145;
     const position = this.gameMode === 'race' ? this.computeRacePosition() : 1;
     const lightStep = this.raceCountdown > 0 ? Math.ceil(this.raceCountdown / 0.8) : 0;
+    const { gapAhead, gapBehind } = this.computeRaceGaps();
     this.onHud({
       started: this.started,
       paused: this.paused,
@@ -3822,7 +4020,7 @@ export class RacingGame {
       speed,
       gear: this.computeGear(),
       lap: this.gameMode === 'race' ? Math.max(1, this.lap) : this.lap,
-      totalLaps: this.gameMode === 'race' ? RACE_TOTAL_LAPS : 0,
+      totalLaps: this.gameMode === 'race' ? this.raceTotalLaps : 0,
       position,
       totalRacers: this.gameMode === 'race' ? RACE_AI_COUNT + 1 : 1,
       raceCountdown: lightStep,
@@ -3874,6 +4072,16 @@ export class RacingGame {
       comboLabel: this.comboLabel,
       opponentGhostName:
         this.gameMode === 'time_attack' && this.opponentGhost ? this.opponentGhost.name : null,
+      raceDifficulty: this.raceDifficulty,
+      gapAhead,
+      gapBehind,
+      fastestLapTime: this.fastestLapMs !== null ? this.formatTime(this.fastestLapMs / 1000) : null,
+      fastestLapHolder: this.fastestLapHolder,
+      playerHasFastestLap: this.fastestLapHolder === 'TU',
+      raceStandings: this.gameMode === 'race' && this.finished ? this.raceStandingsCache : undefined,
+      isChampionship: this.isChampionship,
+      championshipStage: this.championshipStage,
+      championshipTotalStages: this.championshipTotalStages,
       minimap: this.buildMinimapState(),
     });
   }
@@ -3942,8 +4150,16 @@ export class RacingGame {
             this.lapStart = goNow;
             this.gateStart = goNow;
             this.runStart = goNow;
-            this.notice = 'VIA!';
-            this.noticeTimer = 1.0;
+            if (this.gameMode === 'race' && this.lastThrottleActive) {
+              this.turboTimer = Math.max(this.turboTimer, 1.5);
+              this.player.speed = Math.max(this.player.speed, 22);
+              this.notice = '⚡ PARTENZA RAZZO!';
+              this.noticeTimer = 1.4;
+              this.triggerImpactFeedback('turbo', 0.22, 3.8, 0.75, 0.28);
+            } else {
+              this.notice = 'VIA!';
+              this.noticeTimer = 1.0;
+            }
             this.audio.playBoostSound();
           }
           this.emitHud(true);
@@ -4019,10 +4235,8 @@ export class RacingGame {
     this.renderFrame();
   }
 
-  private setPlayerGhostVisual(active: boolean) {
-    if (!this.player || this.ghostVisualApplied === active) return;
-    this.ghostVisualApplied = active;
-    this.player.exterior.traverse((obj) => {
+  private setCarGhostVisual(car: RaceCar, active: boolean) {
+    car.exterior.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const mat of mats) {
@@ -4040,6 +4254,12 @@ export class RacingGame {
         }
       }
     });
+  }
+
+  private setPlayerGhostVisual(active: boolean) {
+    if (!this.player || this.ghostVisualApplied === active) return;
+    this.ghostVisualApplied = active;
+    this.setCarGhostVisual(this.player, active);
   }
 
   private disposeMissileMesh(mesh: THREE.Group) {
@@ -4175,6 +4395,13 @@ export class RacingGame {
       }
       if ((this.aiGhostTimers[i] ?? 0) > 0) {
         this.aiGhostTimers[i] = Math.max(0, this.aiGhostTimers[i] - dt);
+        if (!this.aiGhostVisuals[i]) {
+          this.aiGhostVisuals[i] = true;
+          this.setCarGhostVisual(this.aiCars[i], true);
+        }
+      } else if (this.aiGhostVisuals[i]) {
+        this.aiGhostVisuals[i] = false;
+        this.setCarGhostVisual(this.aiCars[i], false);
       }
     }
 

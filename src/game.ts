@@ -1,2 +1,2 @@
 export * from './game/types';
-export { RacingGame } from './game/RacingGame';
+export { AI_DRIVER_NAMES, RacingGame } from './game/RacingGame';
