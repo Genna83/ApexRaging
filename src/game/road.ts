@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getPbrMaterialSet } from './textures';
 import {
   LEVELS,
   LevelTheme,
@@ -359,16 +360,31 @@ export function buildBiomeProp(theme: LevelTheme, random: () => number) {
   switch (theme.detail) {
     case 'forest': {
       const tree = new THREE.Group();
+      const barkPbr = getPbrMaterialSet('bark', 1, 2);
+      const pinePbr = getPbrMaterialSet('pine', 2, 2);
       const trunk = new THREE.Mesh(
         new THREE.CylinderGeometry(0.25, 0.42, 3.4, 6),
-        new THREE.MeshStandardMaterial({ color: 0x6b4a2f, roughness: 1 }),
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: barkPbr.map,
+          normalMap: barkPbr.normalMap,
+          roughnessMap: barkPbr.roughnessMap,
+          roughness: 0.96,
+        }),
       );
       trunk.position.y = 1.7;
       tree.add(trunk);
+      const foliageMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: pinePbr.map,
+        normalMap: pinePbr.normalMap,
+        roughnessMap: pinePbr.roughnessMap,
+        roughness: 0.88,
+      });
       for (let level = 0; level < 3; level += 1) {
         const foliage = new THREE.Mesh(
           new THREE.ConeGeometry(2.6 - level * 0.5, 5, 7),
-          new THREE.MeshStandardMaterial({ color: 0x2e6b34, roughness: 1, flatShading: true }),
+          foliageMat,
         );
         foliage.position.y = 3.6 + level * 1.6;
         tree.add(foliage);
@@ -377,13 +393,27 @@ export function buildBiomeProp(theme: LevelTheme, random: () => number) {
     }
     case 'amazon': {
       const tree = new THREE.Group();
+      const barkPbr = getPbrMaterialSet('bark_oak', 1, 2);
+      const foliagePbr = getPbrMaterialSet('jungle', 2, 2);
       const trunk = new THREE.Mesh(
         new THREE.CylinderGeometry(0.35, 0.85, 7.2, 6),
-        new THREE.MeshStandardMaterial({ color: 0x5c4634, roughness: 1 }),
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: barkPbr.map,
+          normalMap: barkPbr.normalMap,
+          roughnessMap: barkPbr.roughnessMap,
+          roughness: 0.94,
+        }),
       );
       trunk.position.y = 3.4;
       tree.add(trunk);
-      const crownMat = new THREE.MeshStandardMaterial({ color: 0x2a7a38, roughness: 0.9, flatShading: true });
+      const crownMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: foliagePbr.map,
+        normalMap: foliagePbr.normalMap,
+        roughnessMap: foliagePbr.roughnessMap,
+        roughness: 0.84,
+      });
       const crownMain = new THREE.Mesh(new THREE.IcosahedronGeometry(3.4, 1), crownMat);
       crownMain.scale.set(1.3, 0.55, 1.3);
       crownMain.position.y = 7.4;
@@ -395,7 +425,13 @@ export function buildBiomeProp(theme: LevelTheme, random: () => number) {
     }
     case 'desert': {
       const cactus = new THREE.Group();
-      const material = new THREE.MeshStandardMaterial({ color: 0x4f7d3a, roughness: 1 });
+      const pinePbr = getPbrMaterialSet('pine', 1, 2);
+      const material = new THREE.MeshStandardMaterial({
+        color: 0x9cd07a,
+        map: pinePbr.map,
+        normalMap: pinePbr.normalMap,
+        roughness: 0.9,
+      });
       const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 5, 7), material);
       trunk.position.y = 2.5;
       cactus.add(trunk);
@@ -407,20 +443,39 @@ export function buildBiomeProp(theme: LevelTheme, random: () => number) {
     }
     case 'mountain': {
       const pine = new THREE.Group();
+      const barkPbr = getPbrMaterialSet('bark', 1, 2);
+      const pinePbr = getPbrMaterialSet('pine', 2, 2);
+      const snowPbr = getPbrMaterialSet('snow', 2, 2);
       const trunk = new THREE.Mesh(
         new THREE.CylinderGeometry(0.25, 0.4, 3, 6),
-        new THREE.MeshStandardMaterial({ color: 0x654331, roughness: 1 }),
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: barkPbr.map,
+          normalMap: barkPbr.normalMap,
+          roughnessMap: barkPbr.roughnessMap,
+          roughness: 0.96,
+        }),
       );
       trunk.position.y = 1.5;
       pine.add(trunk);
+      const foliageMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: pinePbr.map,
+        normalMap: pinePbr.normalMap,
+        roughnessMap: pinePbr.roughnessMap,
+        roughness: 0.88,
+      });
+      const snowCapMat = new THREE.MeshStandardMaterial({
+        color: 0xf4f9ff,
+        map: snowPbr.map,
+        normalMap: snowPbr.normalMap,
+        roughnessMap: snowPbr.roughnessMap,
+        roughness: 0.62,
+      });
       for (let level = 0; level < 3; level += 1) {
         const foliage = new THREE.Mesh(
           new THREE.ConeGeometry(2.5 - level * 0.5, 5, 7),
-          new THREE.MeshStandardMaterial({
-            color: level === 2 ? 0xe8f2f5 : 0x285c38,
-            roughness: 1,
-            flatShading: true,
-          }),
+          level === 2 ? snowCapMat : foliageMat,
         );
         foliage.position.y = 3 + level * 1.5;
         pine.add(foliage);
@@ -430,32 +485,154 @@ export function buildBiomeProp(theme: LevelTheme, random: () => number) {
     case 'city': {
       const building = new THREE.Group();
       const height = 6 + random() * 14;
+      const concretePbr = getPbrMaterialSet('concrete', 2, 4);
       const box = new THREE.Mesh(
         new THREE.BoxGeometry(4 + random() * 4, height, 4 + random() * 4),
-        new THREE.MeshStandardMaterial({ color: 0x59636b, roughness: 0.8 }),
+        new THREE.MeshStandardMaterial({
+          color: 0x7a8590,
+          map: concretePbr.map,
+          normalMap: concretePbr.normalMap,
+          roughnessMap: concretePbr.roughnessMap,
+          roughness: 0.72,
+          metalness: 0.2,
+        }),
       );
       box.position.y = height / 2;
       building.add(box);
       return building;
     }
     case 'ice': {
+      const snowPbr = getPbrMaterialSet('snow', 2, 2);
       const crystal = new THREE.Mesh(
         new THREE.ConeGeometry(1 + random() * 1.5, 4 + random() * 5, 5),
-        new THREE.MeshStandardMaterial({ color: 0xbfe8ff, roughness: 0.25, transparent: true, opacity: 0.85 }),
+        new THREE.MeshStandardMaterial({
+          color: 0xdcf4ff,
+          map: snowPbr.map,
+          normalMap: snowPbr.normalMap,
+          roughnessMap: snowPbr.roughnessMap,
+          roughness: 0.28,
+          transparent: true,
+          opacity: 0.88,
+        }),
       );
       crystal.position.y = 2;
       return crystal;
     }
     default: {
+      const rockPbr = getPbrMaterialSet('rock', 2, 2);
       const rock = new THREE.Mesh(
         new THREE.DodecahedronGeometry(1 + random() * 2, 0),
-        new THREE.MeshStandardMaterial({ color: 0x7b8178, roughness: 1, flatShading: true }),
+        new THREE.MeshStandardMaterial({
+          color: 0xb2b8ae,
+          map: rockPbr.map,
+          normalMap: rockPbr.normalMap,
+          roughnessMap: rockPbr.roughnessMap,
+          roughness: 0.94,
+        }),
       );
       rock.position.y = 0.6;
       rock.scale.y = 0.6;
       return rock;
     }
   }
+}
+
+export interface PbrBlendOptions {
+  fromMap: THREE.Texture;
+  fromNormalMap: THREE.Texture;
+  fromRoughnessMap: THREE.Texture;
+  fromTint: number;
+  toMap: THREE.Texture;
+  toNormalMap: THREE.Texture;
+  toRoughnessMap: THREE.Texture;
+  toTint: number;
+  roughness: number;
+  metalness: number;
+  normalScale: number;
+  side?: THREE.Side;
+  polygonOffset?: boolean;
+  uvScale?: [number, number];
+}
+
+/**
+ * Single-pass opaque MeshStandardMaterial using onBeforeCompile to crossfade
+ * two full PBR texture sets (Albedo + Normal + Roughness + Tint) via vertexColor.a.
+ */
+export function createPbrBlendMaterial(opts: PbrBlendOptions): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: opts.fromMap,
+    normalMap: opts.fromNormalMap,
+    normalScale: new THREE.Vector2(opts.normalScale, opts.normalScale),
+    roughnessMap: opts.fromRoughnessMap,
+    roughness: opts.roughness,
+    metalness: opts.metalness,
+    vertexColors: true,
+    transparent: false,
+    depthWrite: true,
+    side: opts.side ?? THREE.FrontSide,
+    polygonOffset: !!opts.polygonOffset,
+    polygonOffsetFactor: opts.polygonOffset ? -1 : 0,
+    polygonOffsetUnits: opts.polygonOffset ? -1 : 0,
+  });
+  material.customProgramCacheKey = () => 'pbr-dual-blend-v1';
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uToMap = { value: opts.toMap };
+    shader.uniforms.uToNormalMap = { value: opts.toNormalMap };
+    shader.uniforms.uToRoughnessMap = { value: opts.toRoughnessMap };
+    shader.uniforms.uFromTint = { value: new THREE.Color(opts.fromTint) };
+    shader.uniforms.uToTint = { value: new THREE.Color(opts.toTint) };
+    const [uvX, uvY] = opts.uvScale ?? [1, 1];
+    shader.uniforms.uUvScale = { value: new THREE.Vector2(uvX, uvY) };
+
+    shader.fragmentShader =
+      `
+uniform sampler2D uToMap;
+uniform sampler2D uToNormalMap;
+uniform sampler2D uToRoughnessMap;
+uniform vec3 uFromTint;
+uniform vec3 uToTint;
+uniform vec2 uUvScale;
+` + shader.fragmentShader;
+
+    // Prevent default vColor multiply from tinting/attenuating diffuseColor; vColor.a drives blendT
+    shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', '');
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `#ifdef USE_MAP
+        float pbrBlendT = clamp( vColor.a, 0.0, 1.0 );
+        vec2 pbrUv = vMapUv * uUvScale;
+        vec3 fromTex = texture2D( map, pbrUv ).rgb * uFromTint;
+        vec3 toTex = texture2D( uToMap, pbrUv ).rgb * uToTint;
+        diffuseColor.rgb = mix( fromTex, toTex, pbrBlendT );
+      #endif`,
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <roughnessmap_fragment>',
+      `float roughnessFactor = roughness;
+      #ifdef USE_ROUGHNESSMAP
+        vec2 pbrRoughUv = vRoughnessMapUv * uUvScale;
+        float fromR = texture2D( roughnessMap, pbrRoughUv ).g;
+        float toR = texture2D( uToRoughnessMap, pbrRoughUv ).g;
+        roughnessFactor *= mix( fromR, toR, clamp( vColor.a, 0.0, 1.0 ) );
+      #endif`,
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#elif defined( USE_NORMALMAP_TANGENTSPACE )',
+      `#elif defined( USE_NORMALMAP_TANGENTSPACE )
+        vec2 pbrNormUv = vNormalMapUv * uUvScale;
+        vec3 fromN = texture2D( normalMap, pbrNormUv ).xyz * 2.0 - 1.0;
+        vec3 toN = texture2D( uToNormalMap, pbrNormUv ).xyz * 2.0 - 1.0;
+        vec3 mapN = normalize( mix( fromN, toN, clamp( vColor.a, 0.0, 1.0 ) ) );
+        mapN.xy *= normalScale;
+        normal = normalize( tbn * mapN );
+      #elif defined( USE_NORMALMAP_DISABLED_ORIGINAL )`,
+    );
+  };
+  return material;
 }
 
 export function createTerrainStrip(
@@ -467,6 +644,8 @@ export function createTerrainStrip(
   alphaTo: number,
   tintHex = 0xffffff,
   opaque = false,
+  normalMap?: THREE.Texture,
+  roughnessMap?: THREE.Texture,
 ) {
   const width = 760;
   const geometry = new THREE.PlaneGeometry(width, zFrom - zTo, 48, 48);
@@ -496,8 +675,9 @@ export function createTerrainStrip(
   const material = new THREE.MeshStandardMaterial({
     color: opaque ? tintHex : 0xffffff,
     map: texture,
-    bumpMap: texture,
-    bumpScale: 0.38,
+    normalMap,
+    normalScale: normalMap ? new THREE.Vector2(0.85, 0.85) : undefined,
+    roughnessMap,
     transparent: !opaque,
     vertexColors: !opaque,
     roughness: 0.94,

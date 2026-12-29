@@ -20,6 +20,7 @@ import {
   setActiveRoadLevelIndex,
 } from './road';
 import {
+  getPbrMaterialSet,
   getPbrRoadSet,
   getPbrTerrainSet,
   makeTextSprite,
@@ -39,6 +40,7 @@ export interface CircuitSample {
   heading: number;
   pitch: number;
   curvature: number;
+  isBridge?: boolean;
 }
 
 export interface CircuitData {
@@ -46,6 +48,8 @@ export interface CircuitData {
   name: string;
   halfWidth: number;
   totalLength: number;
+  sampleCount: number;
+  hasOverpass: boolean;
   outerSide: 1 | -1;
   samples: CircuitSample[];
 }
@@ -60,106 +64,176 @@ export interface CircuitProjection {
 }
 
 const CIRCUIT_WAYPOINTS: [number, number, number][][] = [
-  // 0: BOSCO — Flowing forest GP with fast esses and hairpin
-  [
-    [0, 0, 180],
-    [0, 0, 0],
-    [-25, 2, -160],
-    [-140, 6, -240],
-    [-260, 4, -170],
-    [-240, 0, -40],
-    [-140, 3, 20],
-    [-210, 7, 150],
-    [-120, 4, 270],
-    [15, 0, 260],
-  ],
-  // 1: DESERTO — High-speed desert GP with sweeping dune arcs & chicane
+  // 0: BOSCO — Spa-inspired GP (La Source hairpin, Eau Rouge uphill S, Kemmel straight, Les Combes, Pouhon, Blanchimont, Bus Stop)
   [
     [0, 0, 200],
-    [0, 0, -20],
-    [55, 4, -200],
-    [200, 8, -260],
-    [310, 3, -140],
-    [230, 0, 10],
-    [290, 5, 160],
-    [180, 3, 290],
-    [35, 0, 280],
+    [0, 0, 40],
+    [-15, 0, -40],
+    [-65, 1, -60],
+    [-85, 0, 0],
+    [-90, -1, 100],
+    [-130, 5, 185],
+    [-195, 12, 225],
+    [-310, 12, 225],
+    [-390, 10, 150],
+    [-400, 9, 45],
+    [-345, 7, -15],
+    [-390, 6, -85],
+    [-370, 4, -200],
+    [-250, 2, -260],
+    [-145, 1, -210],
+    [-110, 1, -130],
+    [-35, 0, -210],
+    [55, 0, -180],
+    [75, 0, -70],
+    [40, 0, 50],
+    [60, 0, 175],
+    [25, 0, 250],
   ],
-  // 2: MONTAGNA — Stelvio Alpine Pass with dramatic climbs and tight hairpins
-  [
-    [0, 0, 190],
-    [0, 2, 0],
-    [-30, 10, -170],
-    [-150, 20, -230],
-    [-240, 26, -130],
-    [-120, 22, -60],
-    [-250, 16, 60],
-    [-180, 9, 220],
-    [-60, 4, 280],
-  ],
-  // 3: CITTÀ — Technical street circuit with crisp 90-degree corners
-  [
-    [0, 0, 190],
-    [0, 0, -60],
-    [90, 0, -140],
-    [220, 0, -140],
-    [240, 0, -20],
-    [140, 0, 20],
-    [140, 0, 140],
-    [240, 0, 180],
-    [210, 0, 280],
-    [30, 0, 270],
-  ],
-  // 4: ANTARTIDE — Wide sweeping ice drift circuit
-  [
-    [0, 0, 200],
-    [0, 0, -10],
-    [-70, 2, -190],
-    [-220, 4, -230],
-    [-310, 2, -80],
-    [-210, 0, 70],
-    [-250, 3, 220],
-    [-110, 1, 300],
-  ],
-  // 5: FORESTA AMAZZONICA — Rhythmic jungle curves & elevation rollers
-  [
-    [0, 0, 185],
-    [0, 1, -10],
-    [40, 5, -160],
-    [160, 9, -220],
-    [250, 5, -110],
-    [150, 2, 0],
-    [220, 6, 130],
-    [130, 3, 260],
-    [20, 0, 265],
-  ],
-  // 6: PAESAGGIO LUNARE — Low-gravity crater rim roller
-  [
-    [0, 0, 200],
-    [0, 0, -30],
-    [-60, 7, -210],
-    [-210, 12, -260],
-    [-320, 5, -120],
-    [-240, 0, 40],
-    [-280, 8, 190],
-    [-140, 4, 300],
-  ],
-  // 7: PAESAGGIO MARZIANO — High-speed Interplanetary F1 GP
+  // 1: DESERTO — Bahrain / Yas Marina GP (long overtaking straights, heavy hairpins, double-apex inner S)
   [
     [0, 0, 220],
-    [0, 0, -50],
-    [45, 3, -230],
-    [190, 8, -310],
-    [340, 5, -210],
-    [270, 1, -60],
-    [160, 0, 20],
-    [290, 6, 160],
-    [190, 4, 310],
-    [35, 0, 300],
+    [0, 0, -40],
+    [15, 0, -120],
+    [75, 2, -135],
+    [90, 1, -60],
+    [135, 3, -15],
+    [230, 5, -90],
+    [320, 4, -190],
+    [385, 2, -170],
+    [375, 1, -90],
+    [285, 2, -20],
+    [295, 3, 75],
+    [215, 1, 105],
+    [245, 2, 215],
+    [335, 4, 290],
+    [265, 3, 355],
+    [145, 1, 310],
+    [40, 0, 285],
+  ],
+  // 2: MONTAGNA — Monza "Temple of Speed" in the Alps (Prima Variante, Curva Grande, Roggia, Lesmo 1 & 2, Ascari, Parabolica)
+  [
+    [0, 0, 240],
+    [0, 0, -80],
+    [10, 0, -155],
+    [48, 1, -170],
+    [42, 2, -215],
+    [85, 3, -245],
+    [190, 8, -260],
+    [295, 14, -200],
+    [320, 18, -95],
+    [285, 20, -25],
+    [245, 21, -45],
+    [235, 22, 10],
+    [295, 24, 70],
+    [335, 23, 140],
+    [265, 20, 195],
+    [175, 14, 155],
+    [130, 10, 195],
+    [165, 7, 265],
+    [210, 4, 330],
+    [135, 2, 375],
+    [45, 0, 340],
+    [8, 0, 290],
+  ],
+  // 3: CITTÀ — Monaco / Baku Street Circuit (long harbor straight, Sainte-Dévote, uphill Casino, Loews hairpin, Rascasse)
+  [
+    [0, 0, 230],
+    [0, 0, -110],
+    [25, 1, -175],
+    [115, 4, -185],
+    [185, 6, -135],
+    [190, 5, -55],
+    [120, 3, -40],
+    [115, 2, 15],
+    [195, 1, 30],
+    [245, 0, 95],
+    [210, 0, 165],
+    [140, 0, 155],
+    [135, 0, 225],
+    [195, 0, 275],
+    [125, 0, 315],
+    [35, 0, 295],
+  ],
+  // 4: ANTARTIDE — Silverstone Ice GP (Copse, rapid Maggotts-Becketts-Chapel S-sequence, Hangar straight, Stowe, Club)
+  [
+    [0, 0, 210],
+    [0, 0, 10],
+    [-25, 1, -85],
+    [-105, 2, -120],
+    [-170, 3, -75],
+    [-225, 4, -130],
+    [-295, 3, -75],
+    [-315, 2, 20],
+    [-300, 1, 160],
+    [-245, 0, 250],
+    [-155, 1, 225],
+    [-145, 2, 295],
+    [-55, 1, 300],
+  ],
+  // 5: FORESTA AMAZZONICA — Suzuka-inspired GP with 3D Overpass Bridge at (-110, 10)
+  [
+    [80, 0, 220],
+    [80, 0, -20],
+    [55, 1, -115],
+    [-15, 2, -155],
+    [-65, 3, -105],
+    [-135, 3, -155],
+    [-205, 2, -105],
+    [-220, 4, -20],
+    [-185, 10, 10],
+    [-110, 13.5, 10],
+    [-35, 10, 10],
+    [15, 4, 10],
+    [20, 2, -55],
+    [-45, 2, -70],
+    [-110, 0, -65],
+    [-110, 0, 10],
+    [-110, 0, 110],
+    [-105, 1, 215],
+    [-45, 1, 275],
+    [25, 0, 250],
+    [65, 0, 265],
+  ],
+  // 6: PAESAGGIO LUNARE — Portimão / COTA rollercoaster (blind crests, crater compressions, multi-apex stadium)
+  [
+    [0, 0, 220],
+    [0, 0, -40],
+    [25, 9, -135],
+    [95, 16, -150],
+    [145, 4, -75],
+    [230, 2, -130],
+    [315, 8, -95],
+    [325, 14, 15],
+    [235, 8, 55],
+    [225, 4, 145],
+    [295, 7, 215],
+    [215, 11, 295],
+    [105, 5, 285],
+    [30, 0, 275],
+  ],
+  // 7: PAESAGGIO MARZIANO — Jeddah / Spa high-speed canyon GP (flat-out esses, heavy canyon hairpin, fast chicane)
+  [
+    [0, 0, 240],
+    [0, 0, -60],
+    [25, 2, -145],
+    [-15, 4, -205],
+    [30, 5, -270],
+    [120, 7, -310],
+    [195, 5, -250],
+    [275, 4, -305],
+    [360, 6, -245],
+    [395, 4, -125],
+    [335, 2, -90],
+    [320, 3, 25],
+    [365, 5, 155],
+    [295, 4, 275],
+    [195, 2, 245],
+    [135, 1, 305],
+    [40, 0, 295],
   ],
 ];
 
-const SAMPLE_COUNT = 360;
 const circuitCache = new Map<number, CircuitData>();
 
 export function getCircuit(levelIndex: number): CircuitData {
@@ -170,14 +244,43 @@ export function getCircuit(levelIndex: number): CircuitData {
   const rawPts = CIRCUIT_WAYPOINTS[normalized].map(([x, y, z]) => new THREE.Vector3(x, y, z));
   const curve = new THREE.CatmullRomCurve3(rawPts, true, 'catmullrom', 0.45);
   const totalLength = curve.getLength();
-  const spaced = curve.getSpacedPoints(SAMPLE_COUNT);
+  const sampleCount = Math.max(440, Math.round(totalLength / 3.5));
+  let spaced = curve.getSpacedPoints(sampleCount);
+
+  // Relax tight inner corners so minimum curve radius stays >= 15m (prevents inner curbs/guardrails from folding)
+  const stepApprox = totalLength / sampleCount;
+  const maxAllowedCross = stepApprox / 15.5;
+  for (let pass = 0; pass < 18; pass += 1) {
+    let anyTight = false;
+    const nextSpaced = spaced.map((p) => p.clone());
+    for (let i = 0; i < sampleCount; i += 1) {
+      const prev = spaced[(i - 1 + sampleCount) % sampleCount];
+      const curr = spaced[i];
+      const next = spaced[(i + 1) % sampleCount];
+      const ax = curr.x - prev.x;
+      const az = curr.z - prev.z;
+      const bx = next.x - curr.x;
+      const bz = next.z - curr.z;
+      const la = Math.hypot(ax, az) || 1;
+      const lb = Math.hypot(bx, bz) || 1;
+      const crossY = (ax * bz - az * bx) / (la * lb);
+      if (Math.abs(crossY) > maxAllowedCross) {
+        anyTight = true;
+        nextSpaced[i].x = curr.x * 0.5 + (prev.x + next.x) * 0.25;
+        nextSpaced[i].z = curr.z * 0.5 + (prev.z + next.z) * 0.25;
+        nextSpaced[i].y = curr.y * 0.5 + (prev.y + next.y) * 0.25;
+      }
+    }
+    spaced = nextSpaced;
+    if (!anyTight) break;
+  }
 
   const samples: CircuitSample[] = [];
   let sumCurvature = 0;
-  for (let i = 0; i < SAMPLE_COUNT; i += 1) {
-    const prev = spaced[(i - 1 + SAMPLE_COUNT) % SAMPLE_COUNT];
+  for (let i = 0; i < sampleCount; i += 1) {
+    const prev = spaced[(i - 1 + sampleCount) % sampleCount];
     const curr = spaced[i];
-    const next = spaced[(i + 1) % SAMPLE_COUNT];
+    const next = spaced[(i + 1) % sampleCount];
     const tangent = next.clone().sub(prev).normalize();
     const heading = Math.atan2(-tangent.x, -tangent.z);
     const pitch = Math.asin(clamp(tangent.y, -0.5, 0.5));
@@ -189,11 +292,30 @@ export function getCircuit(levelIndex: number): CircuitData {
     samples.push({ pos: curr, heading, pitch, curvature: crossY });
   }
 
+  let hasOverpass = false;
+  for (let i = 0; i < sampleCount; i += 1) {
+    const a = samples[i];
+    if (a.pos.y < 4.5) continue;
+    for (let j = 0; j < sampleCount; j += 1) {
+      if (Math.abs(i - j) < 18 || sampleCount - Math.abs(i - j) < 18) continue;
+      const b = samples[j];
+      const dx = a.pos.x - b.pos.x;
+      const dz = a.pos.z - b.pos.z;
+      if (dx * dx + dz * dz < 36 * 36 && a.pos.y - b.pos.y > 5.5) {
+        a.isBridge = true;
+        hasOverpass = true;
+        break;
+      }
+    }
+  }
+
   const data: CircuitData = {
     levelIndex: normalized,
     name: LEVELS[normalized].name,
     halfWidth: ROAD_HALF_WIDTH,
     totalLength,
+    sampleCount,
+    hasOverpass,
     outerSide: sumCurvature < 0 ? 1 : -1,
     samples,
   };
@@ -207,10 +329,11 @@ export function circuitPointAt(
   lane = 0,
 ): { pos: THREE.Vector3; heading: number; pitch: number } {
   const len = circuit.totalLength;
+  const count = circuit.sampleCount;
   const wrapped = ((s % len) + len) % len;
-  const fIdx = (wrapped / len) * SAMPLE_COUNT;
-  const i0 = Math.floor(fIdx) % SAMPLE_COUNT;
-  const i1 = (i0 + 1) % SAMPLE_COUNT;
+  const fIdx = (wrapped / len) * count;
+  const i0 = Math.floor(fIdx) % count;
+  const i1 = (i0 + 1) % count;
   const alpha = fIdx - Math.floor(fIdx);
 
   const a = circuit.samples[i0];
@@ -228,23 +351,52 @@ export function circuitPointAt(
   return { pos, heading, pitch };
 }
 
-export function projectOntoCircuit(circuit: CircuitData, x: number, z: number): CircuitProjection {
+export function projectOntoCircuit(
+  circuit: CircuitData,
+  x: number,
+  z: number,
+  hintS?: number,
+): CircuitProjection {
   const samples = circuit.samples;
+  const count = circuit.sampleCount;
   let bestIdx = 0;
   let bestDistSq = Infinity;
-  for (let i = 0; i < SAMPLE_COUNT; i += 1) {
-    const p = samples[i].pos;
-    const dx = x - p.x;
-    const dz = z - p.z;
-    const d2 = dx * dx + dz * dz;
-    if (d2 < bestDistSq) {
-      bestDistSq = d2;
-      bestIdx = i;
+
+  if (hintS !== undefined) {
+    const wrappedHint = ((hintS % circuit.totalLength) + circuit.totalLength) % circuit.totalLength;
+    const centerIdx = Math.floor((wrappedHint / circuit.totalLength) * count);
+    const windowRadius = Math.max(24, Math.round(count * 0.08));
+    for (let offset = -windowRadius; offset <= windowRadius; offset += 1) {
+      const idx = (centerIdx + offset + count) % count;
+      const p = samples[idx].pos;
+      const dx = x - p.x;
+      const dz = z - p.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        bestIdx = idx;
+      }
+    }
+    if (bestDistSq > 55 * 55) {
+      bestDistSq = Infinity;
     }
   }
 
-  const prevIdx = (bestIdx - 1 + SAMPLE_COUNT) % SAMPLE_COUNT;
-  const nextIdx = (bestIdx + 1) % SAMPLE_COUNT;
+  if (bestDistSq === Infinity) {
+    for (let i = 0; i < count; i += 1) {
+      const p = samples[i].pos;
+      const dx = x - p.x;
+      const dz = z - p.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        bestIdx = i;
+      }
+    }
+  }
+
+  const prevIdx = (bestIdx - 1 + count) % count;
+  const nextIdx = (bestIdx + 1) % count;
   const a = samples[prevIdx];
   const b = samples[nextIdx];
   const segX = b.pos.x - a.pos.x;
@@ -265,7 +417,7 @@ export function projectOntoCircuit(circuit: CircuitData, x: number, z: number): 
   const distance = Math.hypot(dx, dz);
   const lateralOffset = dx * Math.cos(heading) - dz * Math.sin(heading);
 
-  const stepLen = circuit.totalLength / SAMPLE_COUNT;
+  const stepLen = circuit.totalLength / count;
   const s = ((prevIdx + t * 2) * stepLen + circuit.totalLength) % circuit.totalLength;
 
   return {
@@ -279,15 +431,37 @@ export function projectOntoCircuit(circuit: CircuitData, x: number, z: number): 
 }
 
 export function circuitTerrainHeight(circuit: CircuitData, x: number, z: number): number {
-  const proj = projectOntoCircuit(circuit, x, z);
+  let groundY = 0;
+  let distance = Infinity;
+  if (circuit.hasOverpass) {
+    // Keep terrain anchored to the lower non-bridge deck so underpasses stay clear
+    const samples = circuit.samples;
+    let bestIdx = 0;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < samples.length; i += 1) {
+      if (samples[i].isBridge) continue;
+      const p = samples[i].pos;
+      const d2 = (x - p.x) ** 2 + (z - p.z) ** 2;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        bestIdx = i;
+      }
+    }
+    distance = Math.sqrt(bestDistSq);
+    groundY = samples[bestIdx].pos.y;
+  } else {
+    const proj = projectOntoCircuit(circuit, x, z);
+    distance = proj.distance;
+    groundY = proj.groundY;
+  }
   const clearMargin = circuit.halfWidth + 13;
-  if (proj.distance <= clearMargin) return proj.groundY - 0.45;
-  const shoulder = THREE.MathUtils.smoothstep(proj.distance, clearMargin, clearMargin + 44);
+  if (distance <= clearMargin) return groundY - 0.45;
+  const shoulder = THREE.MathUtils.smoothstep(distance, clearMargin, clearMargin + 44);
   const waves =
     Math.sin(x * 0.045) * Math.cos(z * 0.038) * 3.2 +
     Math.sin(x * 0.11 + z * 0.08) * 1.6 +
     Math.cos(x * 0.025 - z * 0.04) * 2.1;
-  return proj.groundY - 0.45 + Math.max(0, waves + 2.0) * 1.45 * shoulder;
+  return groundY - 0.45 + Math.max(0, waves + 2.0) * 1.45 * shoulder;
 }
 
 export function createCircuitRoadBridge(circuit: CircuitData): RoadCircuitBridge {
@@ -370,8 +544,9 @@ function createClosedRibbon(
   const uvs: number[] = [];
   const indices: number[] = [];
 
-  for (let i = 0; i <= SAMPLE_COUNT; i += 1) {
-    const sample = circuit.samples[i % SAMPLE_COUNT];
+  const count = circuit.sampleCount;
+  for (let i = 0; i <= count; i += 1) {
+    const sample = circuit.samples[i % count];
     const rx = Math.cos(sample.heading);
     const rz = -Math.sin(sample.heading);
     const cx = sample.pos.x + rx * lateralOffset;
@@ -379,11 +554,11 @@ function createClosedRibbon(
     const y = sample.pos.y + yOffset;
     positions.push(cx - rx * half, y, cz - rz * half);
     positions.push(cx + rx * half, y, cz + rz * half);
-    const v = (i / SAMPLE_COUNT) * uvRepeatsPerLap;
+    const v = (i / count) * uvRepeatsPerLap;
     uvs.push(0, v, 1, v);
   }
 
-  for (let i = 0; i < SAMPLE_COUNT; i += 1) {
+  for (let i = 0; i < count; i += 1) {
     const a = i * 2;
     const b = a + 1;
     const c = a + 2;
@@ -416,62 +591,122 @@ function setInstanceMatrix(
   mesh.setMatrixAt(index, dummy.matrix);
 }
 
+function createClosedCurbRibbon(
+  circuit: CircuitData,
+  side: -1 | 1,
+  width: number,
+  yOffset: number,
+) {
+  const count = circuit.sampleCount;
+  const half = width * 0.5;
+  const lat = side * (circuit.halfWidth + 0.25);
+  const positions: number[] = [];
+  const colors: number[] = [];
+
+  for (let i = 0; i < count; i += 1) {
+    const s0 = circuit.samples[i];
+    const s1 = circuit.samples[(i + 1) % count];
+    const rx0 = Math.cos(s0.heading);
+    const rz0 = -Math.sin(s0.heading);
+    const rx1 = Math.cos(s1.heading);
+    const rz1 = -Math.sin(s1.heading);
+
+    const cx0 = s0.pos.x + rx0 * lat;
+    const cz0 = s0.pos.z + rz0 * lat;
+    const y0 = s0.pos.y + yOffset;
+
+    const cx1 = s1.pos.x + rx1 * lat;
+    const cz1 = s1.pos.z + rz1 * lat;
+    const y1 = s1.pos.y + yOffset;
+
+    const ax = cx0 - rx0 * half;
+    const az = cz0 - rz0 * half;
+    const bx = cx0 + rx0 * half;
+    const bz = cz0 + rz0 * half;
+    const cx = cx1 - rx1 * half;
+    const cz = cz1 - rz1 * half;
+    const dx = cx1 + rx1 * half;
+    const dz = cz1 + rz1 * half;
+
+    positions.push(ax, y0, az, bx, y0, bz, cx, y1, cz, bx, y0, bz, dx, y1, dz, cx, y1, cz);
+
+    const isRed = Math.floor(i / 2) % 2 === 0;
+    const r = isRed ? 0.91 : 0.96;
+    const g = isRed ? 0.29 : 0.95;
+    const b = isRed ? 0.23 : 0.87;
+    for (let v = 0; v < 6; v += 1) {
+      colors.push(r, g, b);
+    }
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geom.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.78,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+  });
+  const mesh = new THREE.Mesh(geom, mat);
+  mesh.receiveShadow = true;
+  mesh.userData.noCollision = true;
+  return mesh;
+}
+
+function createClosedGuardrailRibbon(
+  circuit: CircuitData,
+  side: -1 | 1,
+  material: THREE.Material,
+) {
+  const count = circuit.sampleCount;
+  const lat = side * (circuit.halfWidth + 1.05);
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= count; i += 1) {
+    const sample = circuit.samples[i % count];
+    const rx = Math.cos(sample.heading);
+    const rz = -Math.sin(sample.heading);
+    const gx = sample.pos.x + rx * lat;
+    const gz = sample.pos.z + rz * lat;
+    positions.push(gx, sample.pos.y + 0.54, gz);
+    positions.push(gx, sample.pos.y + 0.88, gz);
+    const u = (i / count) * 40;
+    uvs.push(u, 0, u, 1);
+  }
+
+  for (let i = 0; i < count; i += 1) {
+    const a = i * 2;
+    const b = a + 1;
+    const c = a + 2;
+    const d = a + 3;
+    indices.push(a, b, c, b, d, c);
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geom.setIndex(indices);
+  geom.computeVertexNormals();
+  const mesh = new THREE.Mesh(geom, material);
+  mesh.userData.noCollision = true;
+  return mesh;
+}
+
 function buildCircuitRoadDetails(circuit: CircuitData, theme: LevelTheme, target: THREE.Group) {
   const dummy = new THREE.Object3D();
   const pos = new THREE.Vector3();
   const rot = new THREE.Euler(0, 0, 0, 'YXZ');
   const one = new THREE.Vector3(1, 1, 1);
 
-  // 1. 3-lane dashed lane markings (lane -3 and +3) matching Sfida Evoluzione
-  const dashStep = 12;
-  const dashCount = Math.floor(circuit.totalLength / dashStep);
-  const dashGeo = new THREE.BoxGeometry(0.18, 0.035, 5.0);
-  const dashMat = new THREE.MeshBasicMaterial({ color: 0xf4f1de });
-  const dashMesh = new THREE.InstancedMesh(dashGeo, dashMat, dashCount * 2);
-  let dIdx = 0;
-  for (let i = 0; i < dashCount; i += 1) {
-    const s = i * dashStep + 6;
-    for (const lane of [-3, 3]) {
-      const pt = circuitPointAt(circuit, s, lane);
-      pos.set(pt.pos.x, pt.pos.y + 0.11, pt.pos.z);
-      rot.set(pt.pitch, pt.heading, 0, 'YXZ');
-      setInstanceMatrix(dashMesh, dIdx++, pos, rot, one, dummy);
-    }
-  }
-  dashMesh.instanceMatrix.needsUpdate = true;
-  dashMesh.userData.noCollision = true;
-  target.add(dashMesh);
-
-  // 2. Continuous alternating Red & White curbs on BOTH sides of the circuit
-  const curbStep = 6;
-  const curbCount = Math.floor(circuit.totalLength / curbStep);
-  const curbGeo = new THREE.BoxGeometry(1.1, 0.16, 5.7);
-  const curbRedMat = new THREE.MeshStandardMaterial({ color: 0xe84a3c, roughness: 0.78 });
-  const curbWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf4f1de, roughness: 0.78 });
-  const redTotal = Math.ceil(curbCount / 2) * 2;
-  const whiteTotal = Math.floor(curbCount / 2) * 2;
-  const redMesh = new THREE.InstancedMesh(curbGeo, curbRedMat, redTotal);
-  const whiteMesh = new THREE.InstancedMesh(curbGeo, curbWhiteMat, whiteTotal);
-  let rIdx = 0;
-  let wIdx = 0;
-  for (let i = 0; i < curbCount; i += 1) {
-    const s = i * curbStep + 3;
-    const isRed = i % 2 === 0;
-    for (const side of [-1, 1] as const) {
-      const pt = circuitPointAt(circuit, s, side * (circuit.halfWidth + 0.25));
-      pos.set(pt.pos.x, pt.pos.y + 0.12, pt.pos.z);
-      rot.set(pt.pitch, pt.heading, 0, 'YXZ');
-      if (isRed) setInstanceMatrix(redMesh, rIdx++, pos, rot, one, dummy);
-      else setInstanceMatrix(whiteMesh, wIdx++, pos, rot, one, dummy);
-    }
-  }
-  redMesh.instanceMatrix.needsUpdate = true;
-  whiteMesh.instanceMatrix.needsUpdate = true;
-  redMesh.receiveShadow = true;
-  whiteMesh.receiveShadow = true;
-  redMesh.userData.noCollision = true;
-  whiteMesh.userData.noCollision = true;
-  target.add(redMesh, whiteMesh);
+  // 1. Continuous alternating Red & White curbs on BOTH sides of the circuit (zero overlap / z-fighting)
+  target.add(createClosedCurbRibbon(circuit, -1, 1.05, 0.12));
+  target.add(createClosedCurbRibbon(circuit, 1, 1.05, 0.12));
 
   // 3. Glowing roadside Cat's-Eye reflectors (identical colors/emissive to worldBuilder.ts)
   const catStep = 16;
@@ -530,19 +765,41 @@ function buildCircuitRoadDetails(circuit: CircuitData, theme: LevelTheme, target
     const railStep = 12;
     const railCount = Math.floor(circuit.totalLength / railStep);
     const total = railCount * 2;
+    const metalPbr = getPbrMaterialSet('metal_clean', 4, 1);
     const railMat = new THREE.MeshStandardMaterial({
-      color: theme.detail === 'city' ? 0xb8c4cc : 0x8f9aa3,
-      metalness: 0.72,
-      roughness: 0.32,
+      color: theme.detail === 'city' ? 0xe8f0f5 : 0xd6dfe6,
+      map: metalPbr.map,
+      normalMap: metalPbr.normalMap,
+      roughnessMap: metalPbr.roughnessMap,
+      metalness: 0.68,
+      roughness: 0.36,
     });
-    const postMat = new THREE.MeshStandardMaterial({ color: 0x3b444c, metalness: 0.65, roughness: 0.48 });
+    const postMat = new THREE.MeshStandardMaterial({
+      color: 0x8d97a1,
+      map: metalPbr.map,
+      normalMap: metalPbr.normalMap,
+      roughnessMap: metalPbr.roughnessMap,
+      metalness: 0.6,
+      roughness: 0.44,
+    });
     const reflMat = new THREE.MeshStandardMaterial({
       color: theme.detail === 'city' ? 0x5ce1e6 : 0xffd166,
       emissive: theme.detail === 'city' ? 0x2fd3e0 : 0xffb326,
       emissiveIntensity: 1.8,
       roughness: 0.2,
     });
-    const beamMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 0.34, railStep + 0.4), railMat, total);
+    const beamMat = new THREE.MeshStandardMaterial({
+      color: theme.detail === 'city' ? 0xe8f0f5 : 0xd6dfe6,
+      map: metalPbr.map,
+      normalMap: metalPbr.normalMap,
+      roughnessMap: metalPbr.roughnessMap,
+      metalness: 0.68,
+      roughness: 0.36,
+      side: THREE.DoubleSide,
+    });
+    target.add(createClosedGuardrailRibbon(circuit, -1, beamMat));
+    target.add(createClosedGuardrailRibbon(circuit, 1, beamMat));
+
     const postMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 0.95, 0.14), postMat, total);
     const reflMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.22, 0.14, 0.44), reflMat, total);
     let idx = 0;
@@ -551,8 +808,6 @@ function buildCircuitRoadDetails(circuit: CircuitData, theme: LevelTheme, target
       for (const side of [-1, 1] as const) {
         const pt = circuitPointAt(circuit, s, side * (circuit.halfWidth + 1.05));
         rot.set(pt.pitch, pt.heading, 0, 'YXZ');
-        pos.set(pt.pos.x, pt.pos.y + 0.72, pt.pos.z);
-        setInstanceMatrix(beamMesh, idx, pos, rot, one, dummy);
         pos.set(pt.pos.x, pt.pos.y + 0.45, pt.pos.z);
         setInstanceMatrix(postMesh, idx, pos, rot, one, dummy);
         pos.set(pt.pos.x, pt.pos.y + 0.82, pt.pos.z);
@@ -560,13 +815,97 @@ function buildCircuitRoadDetails(circuit: CircuitData, theme: LevelTheme, target
         idx += 1;
       }
     }
-    beamMesh.instanceMatrix.needsUpdate = true;
     postMesh.instanceMatrix.needsUpdate = true;
     reflMesh.instanceMatrix.needsUpdate = true;
-    beamMesh.userData.noCollision = true;
     postMesh.userData.noCollision = true;
     reflMesh.userData.noCollision = true;
-    target.add(beamMesh, postMesh, reflMesh);
+    target.add(postMesh, reflMesh);
+  }
+
+  // 5. 3D Overpass Bridge Deck, Side Parapets & Support Piers (Suzuka-style Amazzonia)
+  if (circuit.hasOverpass) {
+    const concretePbr = getPbrMaterialSet('concrete', 3, 2);
+    const deckMat = new THREE.MeshStandardMaterial({
+      color: 0x5c636a,
+      map: concretePbr.map,
+      normalMap: concretePbr.normalMap,
+      roughnessMap: concretePbr.roughnessMap,
+      roughness: 0.85,
+      metalness: 0.1,
+    });
+    const parapetMat = new THREE.MeshStandardMaterial({
+      color: 0xe6e9ec,
+      roughness: 0.65,
+      metalness: 0.15,
+    });
+    const stepLen = circuit.totalLength / circuit.sampleCount;
+    const bridgeIndices: number[] = [];
+    for (let i = 0; i < circuit.sampleCount; i += 1) {
+      if (circuit.samples[i].isBridge || circuit.samples[i].pos.y > 4.2) {
+        bridgeIndices.push(i);
+      }
+    }
+    if (bridgeIndices.length > 0) {
+      const deckGeo = new THREE.BoxGeometry(circuit.halfWidth * 2 + 2.6, 0.9, stepLen + 0.6);
+      const wallGeo = new THREE.BoxGeometry(0.45, 1.15, stepLen + 0.5);
+      const deckMesh = new THREE.InstancedMesh(deckGeo, deckMat, bridgeIndices.length);
+      const leftWall = new THREE.InstancedMesh(wallGeo, parapetMat, bridgeIndices.length);
+      const rightWall = new THREE.InstancedMesh(wallGeo, parapetMat, bridgeIndices.length);
+      for (let k = 0; k < bridgeIndices.length; k += 1) {
+        const idx = bridgeIndices[k];
+        const s = idx * stepLen;
+        const pt = circuitPointAt(circuit, s, 0);
+        rot.set(pt.pitch, pt.heading, 0, 'YXZ');
+        pos.set(pt.pos.x, pt.pos.y - 0.42, pt.pos.z);
+        setInstanceMatrix(deckMesh, k, pos, rot, one, dummy);
+
+        const ptL = circuitPointAt(circuit, s, -(circuit.halfWidth + 0.85));
+        pos.set(ptL.pos.x, ptL.pos.y + 0.55, ptL.pos.z);
+        setInstanceMatrix(leftWall, k, pos, rot, one, dummy);
+
+        const ptR = circuitPointAt(circuit, s, circuit.halfWidth + 0.85);
+        pos.set(ptR.pos.x, ptR.pos.y + 0.55, ptR.pos.z);
+        setInstanceMatrix(rightWall, k, pos, rot, one, dummy);
+      }
+      deckMesh.instanceMatrix.needsUpdate = true;
+      leftWall.instanceMatrix.needsUpdate = true;
+      rightWall.instanceMatrix.needsUpdate = true;
+      deckMesh.castShadow = true;
+      deckMesh.receiveShadow = true;
+      deckMesh.userData.noCollision = true;
+      leftWall.userData.noCollision = true;
+      rightWall.userData.noCollision = true;
+      target.add(deckMesh, leftWall, rightWall);
+
+      // Add concrete support piers flanking the lower road
+      for (let k = 0; k < bridgeIndices.length; k += 6) {
+        const idx = bridgeIndices[k];
+        const s = idx * stepLen;
+        const pt = circuitPointAt(circuit, s, 0);
+        if (pt.pos.y < 5.0) continue;
+        for (const side of [-1, 1] as const) {
+          const pierPt = circuitPointAt(circuit, s, side * (circuit.halfWidth + 0.4));
+          // Skip piers that would land on the lower road
+          let nearLower = false;
+          for (let j = 0; j < circuit.sampleCount; j += 1) {
+            const lower = circuit.samples[j];
+            if (lower.isBridge || lower.pos.y > 4.0) continue;
+            const d2 = (pierPt.pos.x - lower.pos.x) ** 2 + (pierPt.pos.z - lower.pos.z) ** 2;
+            if (d2 < (circuit.halfWidth + 2.5) ** 2) {
+              nearLower = true;
+              break;
+            }
+          }
+          if (nearLower) continue;
+          const h = pierPt.pos.y + 1.2;
+          const pier = addBox(target, [1.5, h, 1.5], [pierPt.pos.x, h * 0.5 - 1.2, pierPt.pos.z], 0x4c5259, {
+            roughness: 0.9,
+          });
+          pier.castShadow = true;
+          pier.receiveShadow = true;
+        }
+      }
+    }
   }
 }
 
@@ -643,8 +982,8 @@ export function buildCircuitWorld(levelIndex: number, targetEnvironment: THREE.G
   const pbrRoad = getPbrRoadSet(theme.detail);
 
   // Wide high-detail terrain mesh matching worldBuilder.ts vertex tints & roughness
-  const groundSize = 1100;
-  const groundGeom = new THREE.PlaneGeometry(groundSize, groundSize, 104, 104);
+  const groundSize = 1500;
+  const groundGeom = new THREE.PlaneGeometry(groundSize, groundSize, 124, 124);
   groundGeom.rotateX(-Math.PI / 2);
   const posAttr = groundGeom.attributes.position;
   for (let i = 0; i < posAttr.count; i += 1) {

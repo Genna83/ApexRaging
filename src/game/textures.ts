@@ -24,6 +24,7 @@ const stoneTextureCache = new Map<string, THREE.Texture>();
 const levelTerrainTextureCache = new Map<string, THREE.Texture>();
 const pbrTextureCache = new Map<string, THREE.Texture>();
 const pbrLoader = new THREE.TextureLoader();
+let pbrOnLoadCallback: ((tex: THREE.Texture) => void) | null = null;
 
 let maxTextureAnisotropy = 8;
 const IS_MOBILE_TEX =
@@ -38,7 +39,11 @@ function loadPbrTexture(path: string, repeatX: number, repeatY: number, isColor:
   const key = `${path}|${repeatX}|${repeatY}|${isColor ? 1 : 0}`;
   let cached = pbrTextureCache.get(key);
   if (!cached) {
-    cached = markSharedTexture(pbrLoader.load(path));
+    cached = markSharedTexture(
+      pbrLoader.load(path, (loaded) => {
+        pbrOnLoadCallback?.(loaded);
+      }),
+    );
     cached.wrapS = cached.wrapT = THREE.RepeatWrapping;
     cached.repeat.set(repeatX, repeatY);
     cached.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -51,6 +56,65 @@ function loadPbrTexture(path: string, repeatX: number, repeatY: number, isColor:
   return cached;
 }
 
+export function getPbrMaterialSet(
+  family:
+    | 'bark'
+    | 'bark_oak'
+    | 'bark_palm'
+    | 'wood'
+    | 'concrete'
+    | 'metal'
+    | 'metal_clean'
+    | 'rock'
+    | 'sand'
+    | 'snow'
+    | 'pine'
+    | 'deciduous'
+    | 'jungle'
+    | 'carbon'
+    | 'carpaint',
+  repeatX = 2,
+  repeatY = 2,
+) {
+  return {
+    map: loadPbrTexture(`./textures/pbr/${family}_diff.webp`, repeatX, repeatY, true),
+    normalMap: loadPbrTexture(`./textures/pbr/${family}_norm.webp`, repeatX, repeatY, false),
+    roughnessMap: loadPbrTexture(`./textures/pbr/${family}_rough.webp`, repeatX, repeatY, false),
+  };
+}
+
+/** Pre-fetches and caches all PBR WebP textures in the background to prevent gate-transition hitches. */
+export function preloadAllPbrTextures(onTextureLoaded?: (tex: THREE.Texture) => void) {
+  if (onTextureLoaded) pbrOnLoadCallback = onTextureLoaded;
+  const terrains = ['grass', 'sand', 'snow', 'rock'] as const;
+  for (const t of terrains) {
+    loadPbrTexture(`./textures/pbr/${t}_diff.webp`, 34, 34, true);
+    loadPbrTexture(`./textures/pbr/${t}_norm.webp`, 34, 34, false);
+    loadPbrTexture(`./textures/pbr/${t}_rough.webp`, 34, 34, false);
+  }
+  const roads = ['asphalt', 'sand', 'snow', 'rock'] as const;
+  for (const r of roads) {
+    loadPbrTexture(`./textures/pbr/${r}_diff.webp`, 2, 64, true);
+    loadPbrTexture(`./textures/pbr/${r}_norm.webp`, 2, 64, false);
+    loadPbrTexture(`./textures/pbr/${r}_rough.webp`, 2, 64, false);
+  }
+  const props = [
+    'bark',
+    'bark_oak',
+    'bark_palm',
+    'wood',
+    'concrete',
+    'metal_clean',
+    'pine',
+    'jungle',
+    'carbon',
+    'carpaint',
+  ] as const;
+  for (const p of props) {
+    getPbrMaterialSet(p, 2, 2);
+  }
+}
+
 export function getPbrTerrainSet(detail: string) {
   const family =
     detail === 'forest' || detail === 'amazon'
@@ -61,9 +125,9 @@ export function getPbrTerrainSet(detail: string) {
           ? 'snow'
           : 'rock';
   return {
-    map: loadPbrTexture(`/textures/pbr/${family}_diff.webp`, 34, 34, true),
-    normalMap: loadPbrTexture(`/textures/pbr/${family}_norm.webp`, 34, 34, false),
-    roughnessMap: loadPbrTexture(`/textures/pbr/${family}_rough.webp`, 34, 34, false),
+    map: loadPbrTexture(`./textures/pbr/${family}_diff.webp`, 34, 34, true),
+    normalMap: loadPbrTexture(`./textures/pbr/${family}_norm.webp`, 34, 34, false),
+    roughnessMap: loadPbrTexture(`./textures/pbr/${family}_rough.webp`, 34, 34, false),
   };
 }
 
@@ -87,9 +151,9 @@ export function getPbrRoadSet(detail: string) {
             ? 0xd6cfc5
             : 0xffffff;
   return {
-    map: loadPbrTexture(`/textures/pbr/${family}_diff.webp`, 2, 64, true),
-    normalMap: loadPbrTexture(`/textures/pbr/${family}_norm.webp`, 2, 64, false),
-    roughnessMap: loadPbrTexture(`/textures/pbr/${family}_rough.webp`, 2, 64, false),
+    map: loadPbrTexture(`./textures/pbr/${family}_diff.webp`, 2, 64, true),
+    normalMap: loadPbrTexture(`./textures/pbr/${family}_norm.webp`, 2, 64, false),
+    roughnessMap: loadPbrTexture(`./textures/pbr/${family}_rough.webp`, 2, 64, false),
     tintHex,
   };
 }

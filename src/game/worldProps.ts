@@ -13,7 +13,7 @@ import {
 import { addFlickerPointLight, addGlowHalo, addPulsePointLight } from './lighting';
 import { groundedMinY } from './marsBiome';
 import { getActiveRoadCircuit, roadElevation, roadSidePoint, terrainHeight } from './road';
-import { getSolarCellTexture } from './textures';
+import { getPbrMaterialSet, getSolarCellTexture } from './textures';
 import { registerAmbientSound } from './types';
 
 export interface WorldPropAnimState {
@@ -670,18 +670,19 @@ export function addSphinx(target: THREE.Group, x: number, z: number, yaw: number
   const nemesTex = getSphinxNemesTexture();
   const hieroTex = getHieroglyphTexture();
 
+  const sphinxRockPbr = getPbrMaterialSet('rock', 3, 3);
   const stoneMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: limestoneTex,
-    bumpMap: limestoneTex,
-    bumpScale: 0.55,
+    normalMap: sphinxRockPbr.normalMap,
+    roughnessMap: sphinxRockPbr.roughnessMap,
     roughness: 0.88,
   });
   const darkStoneMat = new THREE.MeshStandardMaterial({
     color: 0xc29356,
     map: limestoneTex,
-    bumpMap: limestoneTex,
-    bumpScale: 0.48,
+    normalMap: sphinxRockPbr.normalMap,
+    roughnessMap: sphinxRockPbr.roughnessMap,
     roughness: 0.92,
   });
   const nemesMat = new THREE.MeshStandardMaterial({
@@ -968,7 +969,14 @@ export function addFerrisWheel(target: THREE.Group, x: number, z: number, yaw: n
 
 /** Wooden & Cast-Iron Park Bench (grounded cleanly). */
 export function addParkBench(target: THREE.Group, x: number, z: number, yaw: number) {
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: getTimberWoodTexture(), roughness: 0.85 });
+  const woodPbr = getPbrMaterialSet('wood', 2, 2);
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: woodPbr.map,
+    normalMap: woodPbr.normalMap,
+    roughnessMap: woodPbr.roughnessMap,
+    roughness: 0.85,
+  });
   const ironMat = new THREE.MeshStandardMaterial({ color: 0x20262e, metalness: 0.75, roughness: 0.4 });
   const g = new THREE.Group();
   g.position.set(x, terrainHeight(x, z), z);
@@ -1058,7 +1066,14 @@ export function addPlayground(target: THREE.Group, x: number, z: number, yaw: nu
 /** Carved Snow-Brick Igloo with arched tunnel & warm glowing hearth lantern! */
 export function addIgloo(target: THREE.Group, x: number, z: number, yaw: number) {
   const igTex = getIglooBlockTexture();
-  const blockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: igTex, bumpMap: igTex, bumpScale: 0.16, roughness: 0.68 });
+  const snowPbr = getPbrMaterialSet('snow', 2, 2);
+  const blockMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: igTex,
+    normalMap: snowPbr.normalMap,
+    roughnessMap: snowPbr.roughnessMap,
+    roughness: 0.68,
+  });
   const warmMat = new THREE.MeshStandardMaterial({
     color: 0xffd278,
     emissive: 0xff9f38,
@@ -1098,10 +1113,39 @@ export function addExpressTrain(
   if (activeCircuit) {
     side = activeCircuit.outerSide;
   }
-  const railMat = new THREE.MeshStandardMaterial({ color: 0xa4b0bc, metalness: 0.9, roughness: 0.22 });
-  const sleeperMat = new THREE.MeshStandardMaterial({ color: 0x4a3525, roughness: 0.9 });
-  const ballastMat = new THREE.MeshStandardMaterial({ color: 0x5c554e, roughness: 0.96 });
-  const pierMat = new THREE.MeshStandardMaterial({ color: 0x6c7580, metalness: 0.35, roughness: 0.65 });
+  const trainMetalPbr = getPbrMaterialSet('metal_clean', 2, 2);
+  const trainWoodPbr = getPbrMaterialSet('wood', 1, 2);
+  const trainRockPbr = getPbrMaterialSet('rock', 2, 2);
+  const railMat = new THREE.MeshStandardMaterial({
+    color: 0xd0dce6,
+    map: trainMetalPbr.map,
+    normalMap: trainMetalPbr.normalMap,
+    roughnessMap: trainMetalPbr.roughnessMap,
+    metalness: 0.75,
+    roughness: 0.28,
+  });
+  const sleeperMat = new THREE.MeshStandardMaterial({
+    color: 0x7c5c42,
+    map: trainWoodPbr.map,
+    normalMap: trainWoodPbr.normalMap,
+    roughnessMap: trainWoodPbr.roughnessMap,
+    roughness: 0.9,
+  });
+  const ballastMat = new THREE.MeshStandardMaterial({
+    color: 0x8e867c,
+    map: trainRockPbr.map,
+    normalMap: trainRockPbr.normalMap,
+    roughnessMap: trainRockPbr.roughnessMap,
+    roughness: 0.96,
+  });
+  const pierMat = new THREE.MeshStandardMaterial({
+    color: 0x9aa4ae,
+    map: trainMetalPbr.map,
+    normalMap: trainMetalPbr.normalMap,
+    roughnessMap: trainMetalPbr.roughnessMap,
+    metalness: 0.35,
+    roughness: 0.6,
+  });
 
   // Sample & smooth the hillside elevation profile along the curved roadside track
   const step = 6;
@@ -1241,8 +1285,22 @@ export function addExpressTrain(
     target.add(piers, caps);
   }
 
-  const bodyMat = new THREE.MeshStandardMaterial({ color: liveryColor, metalness: 0.45, roughness: 0.28 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0xeef3f7, metalness: 0.4, roughness: 0.3 });
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: liveryColor,
+    map: trainMetalPbr.map,
+    normalMap: trainMetalPbr.normalMap,
+    roughnessMap: trainMetalPbr.roughnessMap,
+    metalness: 0.45,
+    roughness: 0.32,
+  });
+  const roofMat = new THREE.MeshStandardMaterial({
+    color: 0xeef3f7,
+    map: trainMetalPbr.map,
+    normalMap: trainMetalPbr.normalMap,
+    roughnessMap: trainMetalPbr.roughnessMap,
+    metalness: 0.4,
+    roughness: 0.34,
+  });
   const winMat = new THREE.MeshStandardMaterial({
     color: 0xffe8a3,
     emissive: 0xffc857,

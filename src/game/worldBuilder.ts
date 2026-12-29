@@ -24,6 +24,7 @@ import {
   createForkBranchRibbon,
   createForkIslandMesh,
   createRoadRibbon,
+  createPbrBlendMaterial,
   createStraightRoadRibbon,
   createTerrainStrip,
   FORK_ENTRY_Z,
@@ -44,6 +45,7 @@ import {
 import {
   cloneTextureWithRepeat,
   getLevelTerrainTexture,
+  getPbrMaterialSet,
   getPbrRoadSet,
   getPbrTerrainSet,
   getRoadRoughnessTexture,
@@ -110,15 +112,22 @@ function addHighwayGuardrails(target: THREE.Group, theme: LevelTheme) {
   const countPerSide = Math.floor((zEnd - zStart) / step) + 1;
   const total = countPerSide * 2;
 
+  const metalPbr = getPbrMaterialSet('metal_clean', 4, 1);
   const railMat = new THREE.MeshStandardMaterial({
-    color: theme.detail === 'city' ? 0xb8c4cc : 0x8f9aa3,
-    metalness: 0.72,
-    roughness: 0.32,
+    color: theme.detail === 'city' ? 0xe8f0f5 : 0xd6dfe6,
+    map: metalPbr.map,
+    normalMap: metalPbr.normalMap,
+    roughnessMap: metalPbr.roughnessMap,
+    metalness: 0.68,
+    roughness: 0.36,
   });
   const postMat = new THREE.MeshStandardMaterial({
-    color: 0x3b444c,
-    metalness: 0.65,
-    roughness: 0.48,
+    color: 0x8d97a1,
+    map: metalPbr.map,
+    normalMap: metalPbr.normalMap,
+    roughnessMap: metalPbr.roughnessMap,
+    metalness: 0.6,
+    roughness: 0.44,
   });
   const reflectorMat = new THREE.MeshStandardMaterial({
     color: theme.detail === 'city' ? 0x5ce1e6 : 0xffd166,
@@ -371,6 +380,9 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
       emissiveIntensity: theme.detail === 'city' || theme.detail === 'moon' ? 0.6 : 0,
       roughness: 0.7,
       side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
 
     const edgeLineRatio = 8.5 / ROAD_HALF_WIDTH;
@@ -378,10 +390,10 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
     mainRoad.userData.noCollision = true;
     targetEnvironment.add(mainRoad);
     for (const side of [-1, 1] as const) {
-      const edgeLine = createRoadRibbon(side * 8.5, 0.2, 0.035, lineMaterial, ROAD_VISUAL_START_Z, FORK_ENTRY_Z);
+      const edgeLine = createRoadRibbon(side * 8.5, 0.2, 0.042, lineMaterial, ROAD_VISUAL_START_Z, FORK_ENTRY_Z);
       const branchRoad = createForkBranchRibbon(side, 0, null, 0.012, forkRoadMaterial);
-      const branchLineL = createForkBranchRibbon(side, -edgeLineRatio, 0.2, 0.036, lineMaterial);
-      const branchLineR = createForkBranchRibbon(side, edgeLineRatio, 0.2, 0.036, lineMaterial);
+      const branchLineL = createForkBranchRibbon(side, -edgeLineRatio, 0.2, 0.042, lineMaterial);
+      const branchLineR = createForkBranchRibbon(side, edgeLineRatio, 0.2, 0.042, lineMaterial);
       edgeLine.userData.noCollision = true;
       branchRoad.userData.noCollision = true;
       branchLineL.userData.noCollision = true;
@@ -425,9 +437,11 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
           const halfW = forkBranchHalfWidth(z);
           const heading = forkBranchHeading(z, side);
           const dashPoint = forkBranchPoint(z, side, 0);
-          const dash = addBox(targetEnvironment, [0.18, 0.035, 5], [dashPoint.x, elev + 0.038, dashPoint.z], 0xf4f1de, { basic: true });
+          const dash = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.035, 5), lineMaterial);
+          dash.position.set(dashPoint.x, elev + 0.055, dashPoint.z);
           dash.rotation.set(slopePitch, heading, 0, 'YXZ');
           dash.userData.noCollision = true;
+          targetEnvironment.add(dash);
 
           const curbColor = Math.floor((z + 240) / 12) % 2 === 0 ? 0xe84a3c : 0xf4f1de;
           const outerCurbPt = forkBranchPoint(z, side, side * (halfW + 0.35));
@@ -452,9 +466,11 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
       }
       for (const lane of [-3, 3]) {
         const point = roadPoint(z, lane);
-        const dash = addBox(targetEnvironment, [0.18, 0.035, 5], [point.x, elev + 0.038, point.z], 0xf4f1de, { basic: true });
+        const dash = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.035, 5), lineMaterial);
+        dash.position.set(point.x, elev + 0.055, point.z);
         dash.rotation.set(slopePitch, roadHeading(z), 0, 'YXZ');
         dash.userData.noCollision = true;
+        targetEnvironment.add(dash);
       }
       for (const side of [-1, 1]) {
         const curbColor = Math.floor((z + 240) / 12) % 2 === 0 ? 0xe84a3c : 0xf4f1de;
@@ -579,99 +595,75 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
 export function buildTransitionZone(fromTheme: LevelTheme, toTheme: LevelTheme) {
   const zone = new THREE.Group();
   const zoneLength = TRANSITION_ZONE_START - TRANSITION_ZONE_END;
-  const fromTerrain =
-    fromTheme.detail === 'forest'
-      ? getTerrainTexture()
-      : getLevelTerrainTexture(fromTheme.ground, fromTheme.detail);
-  const toTerrain =
-    toTheme.detail === 'forest'
-      ? getTerrainTexture()
-      : getLevelTerrainTexture(toTheme.ground, toTheme.detail);
+  const fromPbrTerrain = getPbrTerrainSet(fromTheme.detail);
+  const toPbrTerrain = getPbrTerrainSet(toTheme.detail);
+  const repeatY = zoneLength / 21.67;
 
-  // Opaque base terrain strip matching outgoing biome tint (completely hides z=-480 tile seam!)
-  const baseStrip = createTerrainStrip(
+  // Single-pass shader-blended PBR terrain bridge (reuses cached textures via uUvScale — zero texture clones!)
+  const terrainBlendMat = createPbrBlendMaterial({
+    fromMap: fromPbrTerrain.map,
+    fromNormalMap: fromPbrTerrain.normalMap,
+    fromRoughnessMap: fromPbrTerrain.roughnessMap,
+    fromTint: getTerrainBaseTintHex(fromTheme.detail),
+    toMap: toPbrTerrain.map,
+    toNormalMap: toPbrTerrain.normalMap,
+    toRoughnessMap: toPbrTerrain.roughnessMap,
+    toTint: getTerrainBaseTintHex(toTheme.detail),
+    roughness: 0.92,
+    metalness: 0.03,
+    normalScale: 0.85,
+    uvScale: [1, repeatY / 34],
+  });
+  const terrainBridge = createTerrainStrip(
     TRANSITION_ZONE_START,
     TRANSITION_ZONE_END,
-    0.025,
-    cloneTextureWithRepeat(fromTerrain, 34, zoneLength / 21.67),
-    1,
-    1,
-    getTerrainBaseTintHex(fromTheme.detail),
-    true,
-  );
-  baseStrip.userData.noCollision = true;
-  zone.add(baseStrip);
-  // Smoothstep-blended incoming terrain strip on top (0% at -240 -> 100% at -625)
-  const blendStrip = createTerrainStrip(
-    TRANSITION_ZONE_START,
-    TRANSITION_ZONE_END,
-    0.048,
-    cloneTextureWithRepeat(toTerrain, 34, zoneLength / 21.67),
+    0.06,
+    terrainBlendMat.map!,
     0,
     1,
-    getTerrainBaseTintHex(toTheme.detail),
+    0xffffff,
     false,
   );
-  blendStrip.userData.noCollision = true;
-  zone.add(blendStrip);
+  (terrainBridge.material as THREE.Material).dispose();
+  terrainBridge.material = terrainBlendMat;
+  terrainBridge.userData.noCollision = true;
+  zone.add(terrainBridge);
 
   const fromWet = fromTheme.detail === 'city' || fromTheme.detail === 'amazon';
   const fromIce = fromTheme.detail === 'ice';
-  const fromRoadTex = cloneTextureWithRepeat(getRoadTexture(fromTheme.road), 2, zoneLength / 15.5);
-  const fromRoughTex = cloneTextureWithRepeat(getRoadRoughnessTexture(fromTheme.detail), 2, zoneLength / 15.5);
-  const fromRoadOpaque = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: fromRoadTex,
-    bumpMap: fromRoadTex,
-    bumpScale: fromIce ? 0.08 : 0.12,
-    roughnessMap: fromRoughTex,
-    roughness: fromIce ? 0.56 : fromWet ? 0.62 : 0.9,
-    metalness: fromIce ? 0.08 : fromWet ? 0.16 : 0.04,
-    side: THREE.DoubleSide,
-  });
-
   const toWet = toTheme.detail === 'city' || toTheme.detail === 'amazon';
   const toIce = toTheme.detail === 'ice';
-  const toRoadTex = cloneTextureWithRepeat(getRoadTexture(toTheme.road), 2, zoneLength / 15.5);
-  const toRoughTex = cloneTextureWithRepeat(getRoadRoughnessTexture(toTheme.detail), 2, zoneLength / 15.5);
-  const toRoadBlend = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: toRoadTex,
-    bumpMap: toRoadTex,
-    bumpScale: toIce ? 0.08 : 0.12,
-    roughnessMap: toRoughTex,
-    transparent: true,
-    vertexColors: true,
-    roughness: toIce ? 0.56 : toWet ? 0.62 : 0.9,
-    metalness: toIce ? 0.08 : toWet ? 0.16 : 0.04,
+  const fromPbrRoad = getPbrRoadSet(fromTheme.detail);
+  const toPbrRoad = getPbrRoadSet(toTheme.detail);
+  const roadRepeatY = zoneLength / 15.5;
+
+  const roadBlendMat = createPbrBlendMaterial({
+    fromMap: fromPbrRoad.map,
+    fromNormalMap: fromPbrRoad.normalMap,
+    fromRoughnessMap: fromPbrRoad.roughnessMap,
+    fromTint: fromPbrRoad.tintHex,
+    toMap: toPbrRoad.map,
+    toNormalMap: toPbrRoad.normalMap,
+    toRoughnessMap: toPbrRoad.roughnessMap,
+    toTint: toPbrRoad.tintHex,
+    roughness: (fromIce || toIce ? 0.52 : fromWet || toWet ? 0.68 : 0.88),
+    metalness: (fromIce || toIce ? 0.08 : fromWet || toWet ? 0.14 : 0.04),
+    normalScale: fromIce && toIce ? 0.45 : 0.75,
     side: THREE.DoubleSide,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
+    uvScale: [1, roadRepeatY / 64],
   });
 
-  // Opaque outgoing road base + smoothstep incoming road overlay (zero road seam!)
-  const fromRoadMesh = createStraightRoadRibbon(
+  const roadBridge = createStraightRoadRibbon(
     ROAD_HALF_WIDTH * 2,
-    0.01,
-    fromRoadOpaque,
-    TRANSITION_ZONE_START,
-    TRANSITION_ZONE_END,
-  );
-  fromRoadMesh.userData.noCollision = true;
-  zone.add(fromRoadMesh);
-  const toRoadMesh = createStraightRoadRibbon(
-    ROAD_HALF_WIDTH * 2,
-    0.014,
-    toRoadBlend,
+    0.026,
+    roadBlendMat,
     TRANSITION_ZONE_START,
     TRANSITION_ZONE_END,
     0,
     1,
   );
-  toRoadMesh.renderOrder = -1;
-  toRoadMesh.userData.noCollision = true;
-  zone.add(toRoadMesh);
+  roadBridge.userData.noCollision = true;
+  zone.add(roadBridge);
 
   let zoneSeed = 7;
   const zoneRandom = () => {

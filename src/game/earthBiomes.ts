@@ -32,9 +32,8 @@ import {
   terrainHeight,
 } from './road';
 import {
-  getBarkTexture,
   getFoliageTexture,
-  getStoneTexture,
+  getPbrMaterialSet,
   makeTextSprite,
 } from './textures';
 import { ROAD_HALF_WIDTH } from './types';
@@ -116,12 +115,13 @@ export function buildForestBiome(target: THREE.Group, random: () => number) {
     fires: [],
   };
 
-  const barkTex = getBarkTexture();
-  const foliageTex = getFoliageTexture();
-  const decFoliageTex = getDeciduousFoliageTexture();
-  const rockTex = getStoneTexture('#7b8178', 3, 3);
-  const mountainTex = getStoneTexture('#52665c', 4, 4);
-  const timberTex = getTimberWoodTexture();
+  const barkPbr = getPbrMaterialSet('bark', 1, 2);
+  const oakBarkPbr = getPbrMaterialSet('bark_oak', 1, 2);
+  const pinePbr = getPbrMaterialSet('pine', 2, 2);
+  const junglePbr = getPbrMaterialSet('jungle', 2, 2);
+  const rockPbr = getPbrMaterialSet('rock', 2, 2);
+  const mtnPbr = getPbrMaterialSet('rock', 4, 4);
+  const woodPbr = getPbrMaterialSet('wood', 2, 2);
   const cabinTex = getCabinFacadeTexture();
   const cabinEmissiveTex = getCabinEmissiveTexture();
 
@@ -131,8 +131,27 @@ export function buildForestBiome(target: THREE.Group, random: () => number) {
   const scl = new THREE.Vector3();
 
   // --- Rich dense evergreen pine forest (340 trees) ---
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: barkTex, bumpMap: barkTex, bumpScale: 0.22, roughness: 0.96 });
-  const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: foliageTex, bumpMap: foliageTex, bumpScale: 0.16, roughness: 0.92, flatShading: true });
+  const trunkMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: barkPbr.map,
+    normalMap: barkPbr.normalMap,
+    roughnessMap: barkPbr.roughnessMap,
+    roughness: 0.96,
+  });
+  const oakTrunkMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: oakBarkPbr.map,
+    normalMap: oakBarkPbr.normalMap,
+    roughnessMap: oakBarkPbr.roughnessMap,
+    roughness: 0.94,
+  });
+  const leafMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: pinePbr.map,
+    normalMap: pinePbr.normalMap,
+    roughnessMap: pinePbr.roughnessMap,
+    roughness: 0.88,
+  });
   const treeCount = 340;
   const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.25, 0.48, 5.6, 6), trunkMat, treeCount);
   const tiers = [0, 1, 2].map((l) => new THREE.InstancedMesh(new THREE.ConeGeometry(3.0 - l * 0.58, 5.8, 7), leafMat, treeCount));
@@ -146,14 +165,15 @@ export function buildForestBiome(target: THREE.Group, random: () => number) {
   const forestZones: LandmarkZone[] = [
     ...[
       { z: 555, side: -1 as const, dist: 24, r: 18 },
-      { z: 405, side: 1 as const, dist: 25, r: 18 },
+      { z: 420, side: 1 as const, dist: 24, r: 18 },
       { z: 310, side: 1 as const, dist: 26, r: 18 },
       { z: 180, side: -1 as const, dist: 25, r: 18 },
       { z: 485, side: -1 as const, dist: 32, r: 16 },
       { z: 195, side: 1 as const, dist: 34, r: 16 },
       { z: 350, side: 1 as const, dist: 28, r: 22 },
       { z: 595, side: 1 as const, dist: 22, r: 18 },
-      { z: 625, side: -1 as const, dist: 16, r: 16 },
+      { z: 625, side: -1 as const, dist: 22, r: 18 },
+      { z: 614, side: -1 as const, dist: 14.5, r: 10 },
       { z: 35, side: 1 as const, dist: 22, r: 22 },
       { z: 530, side: 1 as const, dist: 14, r: 18 },
       { z: 530, side: -1 as const, dist: 14, r: 18 },
@@ -190,13 +210,13 @@ export function buildForestBiome(target: THREE.Group, random: () => number) {
   // --- 140 Broad-Leaf Deciduous Oak & Autumn Maple Trees for rich silhouette variety ---
   const decMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    map: decFoliageTex,
-    bumpMap: decFoliageTex,
-    bumpScale: 0.18,
-    roughness: 0.88,
+    map: junglePbr.map,
+    normalMap: junglePbr.normalMap,
+    roughnessMap: junglePbr.roughnessMap,
+    roughness: 0.86,
   });
   const decCount = 140;
-  const decTrunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.3, 0.55, 5.4, 7), trunkMat, decCount);
+  const decTrunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.3, 0.55, 5.4, 7), oakTrunkMat, decCount);
   const decCrownsA = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(3.2, 1), decMat, decCount);
   const decCrownsB = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(2.3, 1), decMat, decCount);
   const decTints = [
@@ -266,7 +286,14 @@ export function buildForestBiome(target: THREE.Group, random: () => number) {
   target.add(logs);
 
   // --- Mossy boulders, distant peaks & clouds ---
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: rockTex, bumpMap: rockTex, bumpScale: 0.42, roughness: 0.96, flatShading: true });
+  const rockMat = new THREE.MeshStandardMaterial({
+    color: 0xb2b8ae,
+    map: rockPbr.map,
+    normalMap: rockPbr.normalMap,
+    roughnessMap: rockPbr.roughnessMap,
+    roughness: 0.94,
+    flatShading: true,
+  });
   const rocks = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1.8, 0), rockMat, 140);
   for (let i = 0; i < 140; i += 1) {
     const side = random() > 0.5 ? 1 : -1;
@@ -281,7 +308,14 @@ export function buildForestBiome(target: THREE.Group, random: () => number) {
   rocks.instanceMatrix.needsUpdate = true;
   target.add(rocks);
 
-  const mtnMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: mountainTex, bumpMap: mountainTex, bumpScale: 0.65, roughness: 0.96, flatShading: true });
+  const mtnMat = new THREE.MeshStandardMaterial({
+    color: 0x7e9488,
+    map: mtnPbr.map,
+    normalMap: mtnPbr.normalMap,
+    roughnessMap: mtnPbr.roughnessMap,
+    roughness: 0.95,
+    flatShading: true,
+  });
   const mtns = new THREE.InstancedMesh(new THREE.ConeGeometry(28, 58, 6), mtnMat, 36);
   for (let i = 0; i < 36; i += 1) {
     const side = i % 2 === 0 ? 1 : -1;
@@ -321,7 +355,13 @@ export function buildForestBiome(target: THREE.Group, random: () => number) {
   }
 
   // --- Warm Rustic Wooden Roadside Lantern Posts lining the woodland road ---
-  const timberMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: timberTex, bumpMap: timberTex, bumpScale: 0.18, roughness: 0.85 });
+  const timberMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: woodPbr.map,
+    normalMap: woodPbr.normalMap,
+    roughnessMap: woodPbr.roughnessMap,
+    roughness: 0.84,
+  });
   const lanternBulbMat = new THREE.MeshStandardMaterial({
     color: 0xffe8a3,
     emissive: 0xffa838,
@@ -347,7 +387,14 @@ export function buildForestBiome(target: THREE.Group, random: () => number) {
   }
 
   // --- Covered Wooden Timber Highway Bridges spanning the road ---
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x4a2c22, roughness: 0.9 });
+  const roofWoodPbr = getPbrMaterialSet('wood', 2, 2);
+  const roofMat = new THREE.MeshStandardMaterial({
+    color: 0x7a4b3c,
+    map: roofWoodPbr.map,
+    normalMap: roofWoodPbr.normalMap,
+    roughnessMap: roofWoodPbr.roughnessMap,
+    roughness: 0.88,
+  });
   for (const bz of [530, 265]) {
     const bridge = new THREE.Group();
     const pt = roadPoint(bz);
@@ -503,11 +550,35 @@ export function buildForestBiome(target: THREE.Group, random: () => number) {
     const pt = roadSidePoint(camp.z, camp.side, camp.dist);
     const g = new THREE.Group();
     g.position.set(pt.x, groundedMinY(pt.x, pt.z, 3.5), pt.z);
-    const tentMat = new THREE.MeshStandardMaterial({ color: camp.side > 0 ? 0xe85a3c : 0x3b8ea5, roughness: 0.85 });
+    const tentCanvasPbr = getPbrMaterialSet('sand', 2, 2);
+    const tentMat = new THREE.MeshStandardMaterial({
+      color: camp.side > 0 ? 0xe86b4a : 0x4ca4bc,
+      map: tentCanvasPbr.map,
+      normalMap: tentCanvasPbr.normalMap,
+      roughnessMap: tentCanvasPbr.roughnessMap,
+      roughness: 0.9,
+    });
     const tent = new THREE.Mesh(new THREE.ConeGeometry(2.6, 2.8, 4), tentMat);
     tent.position.set(0, 1.3, 0);
     tent.rotation.y = Math.PI / 4;
-    g.add(tent);
+    const doorMat = new THREE.MeshStandardMaterial({ color: 0x161c22, roughness: 0.95 });
+    const tentDoor = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.5, 0.15), doorMat);
+    tentDoor.position.set(0, 0.75, 1.42);
+    g.add(tent, tentDoor);
+    // Stone ring + crossed firewood logs under the campfire flame
+    const stoneRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.95, 0.22, 6, 10),
+      rockMat,
+    );
+    stoneRing.rotation.x = Math.PI / 2;
+    stoneRing.position.set(3.2, 0.12, 1.2);
+    const logA = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.6, 6), trunkMat);
+    logA.rotation.set(0, 0.4, Math.PI / 2);
+    logA.position.set(3.2, 0.18, 1.2);
+    const logB = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.6, 6), trunkMat);
+    logB.rotation.set(0, -0.8, Math.PI / 2);
+    logB.position.set(3.2, 0.22, 1.2);
+    g.add(stoneRing, logA, logB);
     const flame = new THREE.Mesh(new THREE.ConeGeometry(0.68, 1.75, 5), fireMat);
     flame.position.set(3.2, 0.85, 1.2);
     flame.userData.noMerge = true;
@@ -582,7 +653,7 @@ export function buildForestBiome(target: THREE.Group, random: () => number) {
     addPet(target, parkPt.x - 9, parkPt.z - 6, -0.5, 'cat');
   }
   {
-    const cabPt = roadSidePoint(625, -1, 16);
+    const cabPt = roadSidePoint(614, -1, 14.5);
     addParkBench(target, cabPt.x, cabPt.z, 1.4);
     addPet(target, cabPt.x + 2, cabPt.z + 2.5, -0.4, 'dog');
   }
@@ -620,7 +691,14 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
 
   const sandTex = getDesertSandstoneTexture();
   const hieroTex = getHieroglyphTexture();
-  const sandstoneMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: sandTex, bumpMap: sandTex, bumpScale: 0.62, roughness: 0.88 });
+  const desertRockPbr = getPbrMaterialSet('rock', 3, 3);
+  const sandstoneMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: sandTex,
+    normalMap: desertRockPbr.normalMap,
+    roughnessMap: desertRockPbr.roughnessMap,
+    roughness: 0.88,
+  });
   const hieroMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: hieroTex, bumpMap: hieroTex, bumpScale: 0.4, roughness: 0.82 });
   const goldCapMat = new THREE.MeshStandardMaterial({
     color: 0xf5c84c,
@@ -701,7 +779,15 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
   boulders.instanceMatrix.needsUpdate = true;
   target.add(boulders);
 
-  const scrubMat = new THREE.MeshStandardMaterial({ color: 0x7b8042, roughness: 0.95, flatShading: true });
+  const scrubFoliagePbr = getPbrMaterialSet('pine', 2, 2);
+  const desertJunglePbr = getPbrMaterialSet('jungle', 1, 2);
+  const scrubMat = new THREE.MeshStandardMaterial({
+    color: 0xc2b86e,
+    map: scrubFoliagePbr.map,
+    normalMap: scrubFoliagePbr.normalMap,
+    roughnessMap: scrubFoliagePbr.roughnessMap,
+    roughness: 0.92,
+  });
   const scrubs = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.85, 0), scrubMat, 120);
   for (let i = 0; i < 120; i += 1) {
     const side = random() > 0.5 ? 1 : -1;
@@ -797,8 +883,22 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
     pool.position.y = -1.2;
     oasis.add(pool);
 
-    const palmTrunkMat = new THREE.MeshStandardMaterial({ color: 0x7c5332, roughness: 1 });
-    const palmLeafMat = new THREE.MeshStandardMaterial({ color: 0x3b8c3e, roughness: 0.85, side: THREE.DoubleSide });
+    const palmBarkPbr = getPbrMaterialSet('bark_palm', 1, 3);
+    const palmTrunkMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: palmBarkPbr.map,
+      normalMap: palmBarkPbr.normalMap,
+      roughnessMap: palmBarkPbr.roughnessMap,
+      roughness: 0.94,
+    });
+    const palmLeafMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: desertJunglePbr.map,
+      normalMap: desertJunglePbr.normalMap,
+      roughnessMap: desertJunglePbr.roughnessMap,
+      roughness: 0.82,
+      side: THREE.DoubleSide,
+    });
     for (let p = 0; p < 10; p += 1) {
       const ang = (p / 10) * Math.PI * 2;
       const px = Math.cos(ang) * 13.0;
@@ -818,8 +918,21 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
       }
       oasis.add(palm);
     }
-    const tentMatA = new THREE.MeshStandardMaterial({ color: 0xd94b38, roughness: 0.9 });
-    const tentMatB = new THREE.MeshStandardMaterial({ color: 0xe6a638, roughness: 0.9 });
+    const oasisCanvasPbr = getPbrMaterialSet('sand', 2, 2);
+    const tentMatA = new THREE.MeshStandardMaterial({
+      color: 0xd95b46,
+      map: oasisCanvasPbr.map,
+      normalMap: oasisCanvasPbr.normalMap,
+      roughnessMap: oasisCanvasPbr.roughnessMap,
+      roughness: 0.9,
+    });
+    const tentMatB = new THREE.MeshStandardMaterial({
+      color: 0xe6ad48,
+      map: oasisCanvasPbr.map,
+      normalMap: oasisCanvasPbr.normalMap,
+      roughnessMap: oasisCanvasPbr.roughnessMap,
+      roughness: 0.9,
+    });
     const tentA = new THREE.Mesh(new THREE.ConeGeometry(4.4, 3.8, 5), tentMatA);
     tentA.position.set(-14, 1.5, 5);
     const tentB = new THREE.Mesh(new THREE.ConeGeometry(3.4, 3.2, 5), tentMatB);
@@ -834,7 +947,15 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
   }
 
   // --- Animated Oil Pumpjacks (nodding horsehead beams!) ---
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0x2b3238, metalness: 0.65, roughness: 0.45 });
+  const pumpMetalPbr = getPbrMaterialSet('metal_clean', 2, 2);
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0x8e98a2,
+    map: pumpMetalPbr.map,
+    normalMap: pumpMetalPbr.normalMap,
+    roughnessMap: pumpMetalPbr.roughnessMap,
+    metalness: 0.65,
+    roughness: 0.42,
+  });
   const accentMat = new THREE.MeshStandardMaterial({ color: 0xe5a229, metalness: 0.35, roughness: 0.45 });
   for (const pj of [
     { z: 560, side: 1 as const, dist: 26 },
@@ -957,16 +1078,49 @@ export function buildMountainBiome(target: THREE.Group, random: () => number) {
     beacons: [],
   };
 
-  const alpineTex = getAlpineRockTexture();
-  const timberTex = getTimberWoodTexture();
+  const peakPbr = getPbrMaterialSet('rock', 3, 3);
+  const snowPbr = getPbrMaterialSet('snow', 3, 3);
+  const mtnBarkPbr = getPbrMaterialSet('bark', 1, 2);
+  const mtnWoodPbr = getPbrMaterialSet('wood', 2, 2);
+  const mtnFoliagePbr = getPbrMaterialSet('pine', 2, 2);
   const cabinTex = getCabinFacadeTexture();
   const cabinEmissiveTex = getCabinEmissiveTexture();
 
-  const peakMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: alpineTex, bumpMap: alpineTex, bumpScale: 0.72, roughness: 0.82 });
-  const snowMat = new THREE.MeshStandardMaterial({ color: 0xf0f8ff, roughness: 0.62, flatShading: true });
-  const pineMat = new THREE.MeshStandardMaterial({ color: 0x245736, roughness: 0.94, flatShading: true });
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x654331, roughness: 0.96 });
-  const timberMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: timberTex, bumpMap: timberTex, bumpScale: 0.16, roughness: 0.8 });
+  const peakMat = new THREE.MeshStandardMaterial({
+    color: 0xc2ccd4,
+    map: peakPbr.map,
+    normalMap: peakPbr.normalMap,
+    roughnessMap: peakPbr.roughnessMap,
+    roughness: 0.86,
+  });
+  const snowMat = new THREE.MeshStandardMaterial({
+    color: 0xf4f9ff,
+    map: snowPbr.map,
+    normalMap: snowPbr.normalMap,
+    roughnessMap: snowPbr.roughnessMap,
+    roughness: 0.62,
+  });
+  const pineMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: mtnFoliagePbr.map,
+    normalMap: mtnFoliagePbr.normalMap,
+    roughnessMap: mtnFoliagePbr.roughnessMap,
+    roughness: 0.88,
+  });
+  const trunkMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: mtnBarkPbr.map,
+    normalMap: mtnBarkPbr.normalMap,
+    roughnessMap: mtnBarkPbr.roughnessMap,
+    roughness: 0.96,
+  });
+  const timberMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: mtnWoodPbr.map,
+    normalMap: mtnWoodPbr.normalMap,
+    roughnessMap: mtnWoodPbr.roughnessMap,
+    roughness: 0.8,
+  });
   const chaletMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: cabinTex,
@@ -989,10 +1143,18 @@ export function buildMountainBiome(target: THREE.Group, random: () => number) {
   const pLow = new THREE.InstancedMesh(new THREE.ConeGeometry(2.7, 5.4, 7), pineMat, pineCount);
   const pMid = new THREE.InstancedMesh(new THREE.ConeGeometry(2.15, 5.1, 7), pineMat, pineCount);
   const pTop = new THREE.InstancedMesh(new THREE.ConeGeometry(1.6, 4.9, 7), snowMat, pineCount);
+  const mountainZones: LandmarkZone[] = [
+    { z: 620, side: 1 as const, dist: 24, r: 18 },
+    { z: 608, side: 1 as const, dist: 14, r: 10 },
+    { z: 390, side: 1 as const, dist: 27, r: 18 },
+    { z: 230, side: -1 as const, dist: 26, r: 18 },
+    { z: 325, side: 1 as const, dist: 42, r: 16 },
+    { z: 325, side: -1 as const, dist: 42, r: 16 },
+  ].map((l) => ({ ...roadSidePoint(l.z, l.side, l.dist), r: l.r }));
   for (let i = 0; i < pineCount; i += 1) {
     const side = random() > 0.5 ? 1 : -1;
     const z = -230 + random() * 970;
-    const pt = roadSidePoint(z, side, 11 + random() * 96);
+    const pt = pickClearRoadSidePoint(z, side, 12, 107, random, mountainZones, 3);
     const by = terrainHeight(pt.x, pt.z);
     const s = 0.75 + random() * 1.1;
     rot.set(0, random() * Math.PI, 0);
@@ -1111,7 +1273,15 @@ export function buildMountainBiome(target: THREE.Group, random: () => number) {
     cableGroup.position.set(center.x, elev, center.z);
     cableGroup.rotation.y = roadHeading(325);
 
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0x3b4652, metalness: 0.72, roughness: 0.35 });
+    const gondolaMetalPbr = getPbrMaterialSet('metal_clean', 2, 2);
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0x8d97a1,
+      map: gondolaMetalPbr.map,
+      normalMap: gondolaMetalPbr.normalMap,
+      roughnessMap: gondolaMetalPbr.roughnessMap,
+      metalness: 0.68,
+      roughness: 0.36,
+    });
     for (const side of [-1, 1]) {
       const pylon = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.45, 34, 8), steelMat);
       pylon.position.set(side * 42, 10, 0);
@@ -1134,7 +1304,14 @@ export function buildMountainBiome(target: THREE.Group, random: () => number) {
       hanger.userData.noMerge = true;
       const body = new THREE.Mesh(
         new THREE.BoxGeometry(3.4, 2.8, 2.4),
-        new THREE.MeshStandardMaterial({ color: gondolaColors[g], roughness: 0.35, metalness: 0.25 }),
+        new THREE.MeshStandardMaterial({
+          color: gondolaColors[g],
+          map: gondolaMetalPbr.map,
+          normalMap: gondolaMetalPbr.normalMap,
+          roughnessMap: gondolaMetalPbr.roughnessMap,
+          roughness: 0.36,
+          metalness: 0.35,
+        }),
       );
       body.position.y = -4.6;
       body.userData.noMerge = true;
@@ -1245,7 +1422,7 @@ export function buildMountainBiome(target: THREE.Group, random: () => number) {
     addWolf(target, pt.x, pt.z, 0.5);
   }
   {
-    const pt = roadSidePoint(620, 1, 16);
+    const pt = roadSidePoint(608, 1, 14);
     addParkBench(target, pt.x, pt.z, -1.4);
   }
   for (let e = 0; e < 6; e += 1) {
@@ -1269,18 +1446,19 @@ export function buildCityBiome(target: THREE.Group, random: () => number) {
     beacons: [],
   };
 
+  const cityMetalPbr = getPbrMaterialSet('metal_clean', 2, 4);
   const towerMats = ([0, 1, 2] as const).map((v) => {
     const tex = getCityTowerTexture(v);
     const emTex = getCityTowerEmissiveTexture(v);
     return new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: tex,
-      bumpMap: tex,
-      bumpScale: 0.1,
+      normalMap: cityMetalPbr.normalMap,
+      roughnessMap: cityMetalPbr.roughnessMap,
       emissive: 0xffffff,
       emissiveMap: emTex,
       emissiveIntensity: 1.45,
-      roughness: 0.24,
+      roughness: 0.34,
       metalness: 0.62,
     });
   });

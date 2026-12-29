@@ -1,5 +1,5 @@
 const CACHE_NAME = 'apex-racing-v4';
-const SHELL_URLS = ['/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
+const SHELL_URLS = ['./manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -42,8 +42,8 @@ self.addEventListener('fetch', (event) => {
   // Immutable hashed Vite bundles (/assets/*), icons, and PBR textures: cache-first
   if (
     url.pathname.startsWith('/assets/') ||
-    url.pathname.startsWith('/icons/') ||
-    url.pathname.startsWith('/textures/')
+    url.pathname.includes('/icons/') ||
+    url.pathname.includes('/textures/')
   ) {
     event.respondWith(
       caches.match(request).then(

@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
+import { getCircuit } from './game/circuits';
+import { LEVELS } from './game/types';
 import {
   AI_DRIVER_NAMES,
   CameraMode,
@@ -148,11 +150,97 @@ const gameModes: { id: GameMode; title: string; desc: string }[] = [
   },
 ];
 
-type MenuRow = 'mode' | 'car' | 'level' | 'music' | 'start';
+type MenuRow =
+  | 'mode'
+  | 'car'
+  | 'level'
+  | 'gpFormat'
+  | 'gpLaps'
+  | 'gpDiff'
+  | 'music'
+  | 'livery'
+  | 'start';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+const CIRCUIT_DESCRIPTIONS: { style: string; summary: string }[] = [
+  { style: 'CIRCUITO VELOCE · SALISCENDI', summary: 'Tornante iniziale, sequenza a S in salita, lungo rettilineo e chicane finale.' },
+  { style: 'CIRCUITO NEL DESERTO · STACCATE', summary: 'Tre lunghi rettilinei con staccate violente, doppio apex e vento laterale.' },
+  { style: 'TEMPIO DELLA VELOCITÀ · ALPI', summary: 'Rettilineo lunghissimo, varianti veloci, doppia curva in quota e parabolica.' },
+  { style: 'CIRCUITO CITTADINO · MURETTI', summary: 'Curve tecniche a 90°, tornante stretto, chicane del porto e lungo rettilineo.' },
+  { style: 'CIRCUITO VELOCE · GHIACCIO', summary: 'Sequenza ritmica di curve ad ampio raggio dove gestire il sovrasterzo.' },
+  { style: 'CIRCUITO A 8 · PONTE SOPRAELEVATO', summary: 'Serpentina tecnica a S, ponte 3D con sottopasso e curvone veloce finale.' },
+  { style: 'ROLLERCOASTER · BASSA GRAVITÀ', summary: 'Scollinamenti ciechi, compressioni nei crateri e salto Mass-Driver.' },
+  { style: 'CANYON GP · ALTA VELOCITÀ', summary: 'Esse veloci nel canyon marziano, staccata pesante e chicane finale.' },
+];
+
+function CircuitPreviewCard({ levelIndex }: { levelIndex: number }) {
+  const { pathD, startPt, circuit } = useMemo(() => {
+    const c = getCircuit(levelIndex);
+    const pts = c.samples;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < pts.length; i += 4) {
+      const p = pts[i].pos;
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.z < minZ) minZ = p.z;
+      if (p.z > maxZ) maxZ = p.z;
+    }
+    const spanX = Math.max(1, maxX - minX);
+    const spanZ = Math.max(1, maxZ - minZ);
+    const pad = 12;
+    const w = 180 - pad * 2;
+    const h = 114 - pad * 2;
+    const scale = Math.min(w / spanX, h / spanZ);
+    const offX = (180 - spanX * scale) * 0.5;
+    const offY = (114 - spanZ * scale) * 0.5;
+    const mapX = (x: number) => offX + (x - minX) * scale;
+    const mapY = (z: number) => offY + (z - minZ) * scale;
+
+    let d = '';
+    for (let i = 0; i < pts.length; i += 4) {
+      const p = pts[i].pos;
+      d += `${i === 0 ? 'M' : 'L'}${mapX(p.x).toFixed(1)},${mapY(p.z).toFixed(1)} `;
+    }
+    d += 'Z';
+    const s0 = pts[0].pos;
+    return {
+      pathD: d,
+      startPt: { x: mapX(s0.x), y: mapY(s0.z) },
+      circuit: c,
+    };
+  }, [levelIndex]);
+
+  const info = CIRCUIT_DESCRIPTIONS[levelIndex % CIRCUIT_DESCRIPTIONS.length];
+  const theme = LEVELS[levelIndex % LEVELS.length];
+
+  return (
+    <div className="circuit-preview-card">
+      <div className="circuit-svg-wrap">
+        <svg viewBox="0 0 180 114" className="circuit-svg" aria-label={`Mappa circuito ${circuit.name}`}>
+          <path d={pathD} fill="none" stroke="rgba(92,225,230,0.22)" strokeWidth="7" strokeLinejoin="round" />
+          <path d={pathD} fill="none" stroke="#5ce1e6" strokeWidth="2.6" strokeLinejoin="round" />
+          <circle cx={startPt.x} cy={startPt.y} r="4.2" fill="#f2c14e" stroke="#0d141f" strokeWidth="1.5" />
+        </svg>
+        {circuit.hasOverpass && <span className="overpass-badge">PONTE 3D</span>}
+      </div>
+      <div className="circuit-meta">
+        <div className="circuit-meta-head">
+          <strong>{circuit.name}</strong>
+          <span className="circuit-len-pill">{Math.round(circuit.totalLength)} m</span>
+        </div>
+        <span className="circuit-style-tag">{info.style}</span>
+        <p>{info.summary}</p>
+        <small>{theme.physics.label}</small>
+      </div>
+    </div>
+  );
 }
 
 export default function App() {
@@ -549,6 +637,7 @@ export default function App() {
     loadLeaderboard(targetMode, scope, false, defaultBiome, leaderboardCar);
   };
 
+  const startRaceRef = useRef<() => void>(() => {});
   const menuStateRef = useRef({
     started: false,
     paused: false,
@@ -560,6 +649,10 @@ export default function App() {
     selectedMusic,
     selectedColor,
     selectedNumber,
+    raceFormat,
+    raceLaps,
+    raceDifficulty,
+    showLeaderboard,
     menuRow,
   });
   menuStateRef.current = {
@@ -573,8 +666,20 @@ export default function App() {
     selectedMusic,
     selectedColor,
     selectedNumber,
+    raceFormat,
+    raceLaps,
+    raceDifficulty,
+    showLeaderboard,
     menuRow,
   };
+
+  useEffect(() => {
+    if (hud.started) return;
+    const el = document.querySelector(`[data-menu-row="${menuRow}"]`);
+    if (el instanceof HTMLElement) {
+      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [menuRow, hud.started, selectedMode]);
 
   useEffect(() => {
     if (!mountRef.current) return;
@@ -692,10 +797,29 @@ export default function App() {
       }
 
       // Start Menu navigation
+      if (st.showLeaderboard) {
+        if (justPressed(1)) setShowLeaderboard(false);
+        prevButtons = pad.buttons.map((b) => !!b?.pressed);
+        return;
+      }
+
+      if (justPressed(4) || justPressed(5)) {
+        // LB / RB -> quick switch mode tab from anywhere
+        const dir = justPressed(5) ? 1 : -1;
+        const idx = gameModes.findIndex((m) => m.id === st.selectedMode);
+        const nextMode = gameModes[(idx + dir + gameModes.length) % gameModes.length].id;
+        setSelectedMode(nextMode);
+        setMenuRow('mode');
+        prevButtons = pad.buttons.map((b) => !!b?.pressed);
+        return;
+      }
+
       const rows: MenuRow[] =
         st.selectedMode === 'evolution'
-          ? ['mode', 'music', 'start']
-          : ['mode', 'car', 'level', 'music', 'start'];
+          ? ['mode', 'music', 'livery', 'start']
+          : st.selectedMode === 'race'
+            ? ['mode', 'car', 'level', 'gpFormat', 'gpLaps', 'gpDiff', 'music', 'livery', 'start']
+            : ['mode', 'car', 'level', 'music', 'livery', 'start'];
 
       const axisX = pad.axes[0] ?? 0;
       const axisY = pad.axes[1] ?? 0;
@@ -704,9 +828,9 @@ export default function App() {
       const left = pressed(14) || axisX < -0.55;
       const right = pressed(15) || axisX > 0.55;
 
-      if (now - lastNavTime > 190) {
+      if (now - lastNavTime > 175) {
         if (up || down) {
-          const curIdx = Math.max(0, rows.indexOf(st.menuRow));
+          const curIdx = rows.includes(st.menuRow) ? rows.indexOf(st.menuRow) : 0;
           const nextIdx = (curIdx + (down ? 1 : -1) + rows.length) % rows.length;
           setMenuRow(rows[nextIdx]);
           lastNavTime = now;
@@ -719,11 +843,27 @@ export default function App() {
             setSelectedCar((st.selectedCar + dir + CAR_NAMES.length) % CAR_NAMES.length);
           } else if (st.menuRow === 'level') {
             setSelectedLevel((st.selectedLevel + dir + LEVEL_NAMES.length) % LEVEL_NAMES.length);
+          } else if (st.menuRow === 'gpFormat') {
+            const formats: ('single' | 'cup4' | 'champ8')[] = ['single', 'cup4', 'champ8'];
+            const idx = formats.indexOf(st.raceFormat);
+            setRaceFormat(formats[(idx + dir + formats.length) % formats.length]);
+          } else if (st.menuRow === 'gpLaps') {
+            const lapsList = [3, 5, 10];
+            const idx = lapsList.indexOf(st.raceLaps);
+            setRaceLaps(lapsList[(idx + dir + lapsList.length) % lapsList.length]);
+          } else if (st.menuRow === 'gpDiff') {
+            const diffs: RaceDifficulty[] = ['easy', 'normal', 'pro'];
+            const idx = diffs.indexOf(st.raceDifficulty);
+            setRaceDifficulty(diffs[(idx + dir + diffs.length) % diffs.length]);
           } else if (st.menuRow === 'music') {
             const idx = MUSIC_TRACKS.findIndex((t) => t.id === st.selectedMusic);
             const nextTrack = MUSIC_TRACKS[(idx + dir + MUSIC_TRACKS.length) % MUSIC_TRACKS.length].id;
             setSelectedMusic(nextTrack);
             gameRef.current?.setMusicTrack(nextTrack);
+          } else if (st.menuRow === 'livery') {
+            const idx = LIVERY_COLORS.findIndex((c) => c.hex === st.selectedColor);
+            const cur = idx >= 0 ? idx : 0;
+            setSelectedColor(LIVERY_COLORS[(cur + dir + LIVERY_COLORS.length) % LIVERY_COLORS.length].hex);
           }
           lastNavTime = now;
         }
@@ -734,18 +874,8 @@ export default function App() {
         gameRef.current?.cycleMusicTrack();
       }
       if (justPressed(0) || justPressed(9)) {
-        // A or Start -> Launch race with full customization
-        const colorNum = st.selectedColor ? parseInt(st.selectedColor.replace('#', ''), 16) : null;
-        const raceNum = Math.max(1, Math.min(99, parseInt(st.selectedNumber, 10) || 7));
-        gameRef.current?.setOpponentGhost(null);
-        gameRef.current?.startGame({
-          gameMode: st.selectedMode,
-          startLevel: st.selectedMode === 'evolution' ? 0 : st.selectedLevel,
-          startCar: st.selectedMode === 'evolution' ? 0 : st.selectedCar,
-          musicTrack: st.selectedMusic,
-          carColor: Number.isFinite(colorNum) ? colorNum : null,
-          carNumber: raceNum,
-        });
+        // A or Start -> Launch race with full mode & championship settings
+        startRaceRef.current();
       }
 
       prevButtons = pad.buttons.map((b) => !!b?.pressed);
@@ -810,6 +940,7 @@ export default function App() {
       raceDifficulty: selectedMode === 'race' ? raceDifficulty : undefined,
     });
   };
+  startRaceRef.current = startRace;
 
   const nextChampionshipStage = () => {
     const nextIdx = championship.currentIdx + 1;
@@ -1044,132 +1175,184 @@ export default function App() {
                   </button>
                 </div>
               )}
-              <button
-                type="button"
-                className="leaderboard-open-btn"
-                onClick={() => openLeaderboard(selectedMode)}
-              >
-                🏆 TOP 20 RECORD
-              </button>
+              <div className="auth-right-actions">
+                <div className="badges-strip" title="Medaglie sbloccate">
+                  {BADGE_DEFS.map((b) => {
+                    const unlocked = unlockedBadges.includes(b.id);
+                    return (
+                      <span
+                        key={b.id}
+                        className={`badge-chip ${unlocked ? 'unlocked' : ''}`}
+                        title={`${b.title}: ${b.desc}`}
+                      >
+                        {b.icon}
+                      </span>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  className="leaderboard-open-btn"
+                  onClick={() => openLeaderboard(selectedMode)}
+                >
+                  🏆 TOP 20 RECORD
+                </button>
+              </div>
               {authMsg && <small className="auth-msg">{authMsg}</small>}
             </div>
 
-            <div className={`mode-cards ${menuRow === 'mode' ? 'pad-focus' : ''}`}>
+            <div className={`mode-tabs ${menuRow === 'mode' ? 'pad-focus' : ''}`} data-menu-row="mode" role="tablist" aria-label="Modalità di gioco">
               {gameModes.map((gm) => (
                 <button
                   key={gm.id}
                   type="button"
-                  className={`mode-card ${selectedMode === gm.id ? 'selected' : ''}`}
+                  role="tab"
+                  aria-selected={selectedMode === gm.id}
+                  className={`mode-tab ${selectedMode === gm.id ? 'selected' : ''}`}
                   onClick={() => {
                     setSelectedMode(gm.id);
                     setMenuRow('mode');
                   }}
                 >
                   <strong>{gm.title}</strong>
-                  <span>{gm.desc}</span>
                 </button>
               ))}
             </div>
 
-            {selectedMode !== 'evolution' && (
-              <div className="start-pickers">
-                <label className={`picker-field ${menuRow === 'car' ? 'pad-focus' : ''}`}>
-                  <span>VEICOLO</span>
-                  <select
-                    value={selectedCar}
-                    onChange={(e) => setSelectedCar(Number(e.target.value))}
-                  >
-                    {CAR_NAMES.map((name, idx) => (
-                      <option key={name} value={idx}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className={`picker-field ${menuRow === 'level' ? 'pad-focus' : ''}`}>
-                  <span>{selectedMode === 'race' && raceFormat !== 'single' ? 'TAPPA 1' : 'PAESAGGIO'}</span>
-                  <select
-                    value={selectedLevel}
-                    onChange={(e) => setSelectedLevel(Number(e.target.value))}
-                  >
-                    {LEVEL_NAMES.map((name, idx) => (
-                      <option key={name} value={idx}>
-                        {idx + 1}. {name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+            <div className="mode-tab-page" role="tabpanel">
+              <div className="mode-tab-banner">
+                <span>{gameModes.find((m) => m.id === selectedMode)?.desc}</span>
               </div>
-            )}
 
-            {selectedMode === 'race' && (
-              <div className="gp-options panel">
-                <div className="gp-option-group">
-                  <span>FORMATO</span>
-                  <div className="music-pills">
-                    <button
-                      type="button"
-                      className={`music-pill ${raceFormat === 'single' ? 'selected' : ''}`}
-                      onClick={() => setRaceFormat('single')}
-                    >
-                      GARA SINGOLA
-                    </button>
-                    <button
-                      type="button"
-                      className={`music-pill ${raceFormat === 'cup4' ? 'selected' : ''}`}
-                      onClick={() => setRaceFormat('cup4')}
-                    >
-                      🏆 COPPA 4 GARE
-                    </button>
-                    <button
-                      type="button"
-                      className={`music-pill ${raceFormat === 'champ8' ? 'selected' : ''}`}
-                      onClick={() => setRaceFormat('champ8')}
-                    >
-                      👑 CAMPIONATO 8
-                    </button>
-                  </div>
+              {selectedMode === 'evolution' && (
+                <div className="evo-page-box">
+                  <div className="evo-tier-pill">6 VEICOLI PROGRESSIVI · 8 BIOMI · PORTALI A BIVIO</div>
+                  <p>
+                    Parti con l’Utilitaria e supera ogni portale prima dello scadere del tempo per evolvere fino alla Monoposto GP scegliendo il percorso a ogni bivio.
+                  </p>
                 </div>
-                <div className="gp-option-row">
-                  <div className="gp-option-group">
-                    <span>GIRI</span>
-                    <div className="music-pills">
-                      {[3, 5, 10].map((laps) => (
-                        <button
-                          key={laps}
-                          type="button"
-                          className={`music-pill ${raceLaps === laps ? 'selected' : ''}`}
-                          onClick={() => setRaceLaps(laps)}
-                        >
-                          {laps}
-                        </button>
+              )}
+
+              {selectedMode === 'time_attack' && (
+                <button type="button" className="daily-challenge-btn daily-inline" onClick={startDailyChallenge}>
+                  <div>
+                    <span>🔥 SFIDA DEL GIORNO · {dailyChallenge.dateLabel}</span>
+                    <small>Preset Time Attack: {dailyChallenge.tag}</small>
+                  </div>
+                  <strong>GIOCA ORA →</strong>
+                </button>
+              )}
+
+              {(selectedMode === 'race' || selectedMode === 'time_attack') && (
+                <CircuitPreviewCard levelIndex={selectedLevel} />
+              )}
+
+              {selectedMode !== 'evolution' && (
+                <div className="start-pickers">
+                  <label className={`picker-field ${menuRow === 'car' ? 'pad-focus' : ''}`} data-menu-row="car">
+                    <span>VEICOLO</span>
+                    <select
+                      value={selectedCar}
+                      onChange={(e) => setSelectedCar(Number(e.target.value))}
+                    >
+                      {CAR_NAMES.map((name, idx) => (
+                        <option key={name} value={idx}>
+                          {name}
+                        </option>
                       ))}
+                    </select>
+                  </label>
+                  <label className={`picker-field ${menuRow === 'level' ? 'pad-focus' : ''}`} data-menu-row="level">
+                    <span>
+                      {selectedMode === 'free'
+                        ? 'BIOMA DI PARTENZA'
+                        : selectedMode === 'race' && raceFormat !== 'single'
+                          ? 'TAPPA 1'
+                          : 'CIRCUITO'}
+                    </span>
+                    <select
+                      value={selectedLevel}
+                      onChange={(e) => setSelectedLevel(Number(e.target.value))}
+                    >
+                      {LEVEL_NAMES.map((name, idx) => (
+                        <option key={name} value={idx}>
+                          {idx + 1}. {name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
+
+              {selectedMode === 'race' && (
+                <div className="gp-options panel">
+                  <div className={`gp-option-group ${menuRow === 'gpFormat' ? 'pad-focus' : ''}`} data-menu-row="gpFormat">
+                    <span>FORMATO</span>
+                    <div className="music-pills">
+                      <button
+                        type="button"
+                        className={`music-pill ${raceFormat === 'single' ? 'selected' : ''}`}
+                        onClick={() => { setRaceFormat('single'); setMenuRow('gpFormat'); }}
+                      >
+                        GARA SINGOLA
+                      </button>
+                      <button
+                        type="button"
+                        className={`music-pill ${raceFormat === 'cup4' ? 'selected' : ''}`}
+                        onClick={() => { setRaceFormat('cup4'); setMenuRow('gpFormat'); }}
+                      >
+                        🏆 COPPA 4 GARE
+                      </button>
+                      <button
+                        type="button"
+                        className={`music-pill ${raceFormat === 'champ8' ? 'selected' : ''}`}
+                        onClick={() => { setRaceFormat('champ8'); setMenuRow('gpFormat'); }}
+                      >
+                        👑 CAMPIONATO 8
+                      </button>
                     </div>
                   </div>
-                  <div className="gp-option-group">
-                    <span>DIFFICOLTÀ AI</span>
-                    <div className="music-pills">
-                      {([
-                        { id: 'easy', label: 'FACILE' },
-                        { id: 'normal', label: 'PRO' },
-                        { id: 'pro', label: 'LEGGENDA' },
-                      ] as const).map((d) => (
-                        <button
-                          key={d.id}
-                          type="button"
-                          className={`music-pill ${raceDifficulty === d.id ? 'selected' : ''}`}
-                          onClick={() => setRaceDifficulty(d.id)}
-                        >
-                          {d.label}
-                        </button>
-                      ))}
+                  <div className="gp-option-row">
+                    <div className={`gp-option-group ${menuRow === 'gpLaps' ? 'pad-focus' : ''}`} data-menu-row="gpLaps">
+                      <span>GIRI</span>
+                      <div className="music-pills">
+                        {[3, 5, 10].map((laps) => (
+                          <button
+                            key={laps}
+                            type="button"
+                            className={`music-pill ${raceLaps === laps ? 'selected' : ''}`}
+                            onClick={() => { setRaceLaps(laps); setMenuRow('gpLaps'); }}
+                          >
+                            {laps}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className={`gp-option-group ${menuRow === 'gpDiff' ? 'pad-focus' : ''}`} data-menu-row="gpDiff">
+                      <span>DIFFICOLTÀ AI</span>
+                      <div className="music-pills">
+                        {([
+                          { id: 'easy', label: 'FACILE' },
+                          { id: 'normal', label: 'PRO' },
+                          { id: 'pro', label: 'LEGGENDA' },
+                        ] as const).map((d) => (
+                          <button
+                            key={d.id}
+                            type="button"
+                            className={`music-pill ${raceDifficulty === d.id ? 'selected' : ''}`}
+                            onClick={() => { setRaceDifficulty(d.id); setMenuRow('gpDiff'); }}
+                          >
+                            {d.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
 
-            <div className={`music-picker ${menuRow === 'music' ? 'pad-focus' : ''}`}>
+            <div className={`music-picker ${menuRow === 'music' ? 'pad-focus' : ''}`} data-menu-row="music">
               <div className="music-picker-head">
                 <span>COLONNA SONORA</span>
                 <small>{MUSIC_TRACKS.find((t) => t.id === selectedMusic)?.desc}</small>
@@ -1191,7 +1374,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="custom-livery-bar">
+            <div className={`custom-livery-bar ${menuRow === 'livery' ? 'pad-focus' : ''}`} data-menu-row="livery">
               <div className="livery-swatches">
                 <span>LIVREA</span>
                 {LIVERY_COLORS.map((c) => (
@@ -1219,28 +1402,7 @@ export default function App() {
               </label>
             </div>
 
-            <div className="daily-row">
-              <button type="button" className="daily-challenge-btn" onClick={startDailyChallenge}>
-                <span>🔥 SFIDA DEL GIORNO ({dailyChallenge.dateLabel})</span>
-                <small>{dailyChallenge.tag}</small>
-              </button>
-              <div className="badges-strip" title="Medaglie sbloccate">
-                {BADGE_DEFS.map((b) => {
-                  const unlocked = unlockedBadges.includes(b.id);
-                  return (
-                    <span
-                      key={b.id}
-                      className={`badge-chip ${unlocked ? 'unlocked' : ''}`}
-                      title={`${b.title}: ${b.desc}`}
-                    >
-                      {b.icon}
-                    </span>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="start-actions">
+            <div className="start-actions" data-menu-row="start">
               <button
                 type="button"
                 className={`restart-button start-go ${menuRow === 'start' ? 'pad-focus' : ''}`}
@@ -1255,7 +1417,7 @@ export default function App() {
               )}
               <small>
                 {hud.gamepadConnected
-                  ? 'Controller: D-Pad/Stick naviga · A / Start avvia · Stick Dx camera · Y vista'
+                  ? 'Controller: LB/RB cambia tab · D-Pad/Stick sposta e regola · A/Start avvia · Y musica'
                   : 'Tastiera · Gamepad (navigazione + camera) · Touch supportati'}
               </small>
             </div>

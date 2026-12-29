@@ -20,7 +20,7 @@ if ('serviceWorker' in navigator && location.hostname !== 'localhost' && locatio
       }
     });
     navigator.serviceWorker
-      .register('/sw.js', { updateViaCache: 'none' })
+      .register('./sw.js', { updateViaCache: 'none' })
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => {});
   });

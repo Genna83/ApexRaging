@@ -15,6 +15,7 @@ import {
   getMarsHabitatEmissiveTexture,
   getMarsHabitatTexture,
   getMarsStrataTexture,
+  getPbrMaterialSet,
   getSciFiMetalTexture,
   getSolarCellTexture,
   getSpaceshipHullTexture,
@@ -137,25 +138,28 @@ export function buildMarsBiome(target: THREE.Group, random: () => number) {
   // --- 2. Stratified Valles Marineris Mesas (44 3-tier mesas) & 60 Eroded Canyon Spires ---
   const strataTex = getMarsStrataTexture();
   const basaltTex = getMarsBasaltTexture();
+  const marsRockPbr = getPbrMaterialSet('rock', 3, 3);
+  const marsMetalPbr = getPbrMaterialSet('metal_clean', 2, 2);
+  const marsFoliagePbr = getPbrMaterialSet('jungle', 2, 2);
   const basaltMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: basaltTex,
-    bumpMap: basaltTex,
-    bumpScale: 0.62,
+    normalMap: marsRockPbr.normalMap,
+    roughnessMap: marsRockPbr.roughnessMap,
     roughness: 0.92,
   });
   const terracottaMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: strataTex,
-    bumpMap: strataTex,
-    bumpScale: 0.78,
+    normalMap: marsRockPbr.normalMap,
+    roughnessMap: marsRockPbr.roughnessMap,
     roughness: 0.88,
   });
   const ochreMat = new THREE.MeshStandardMaterial({
     color: 0xffe0c8,
     map: strataTex,
-    bumpMap: strataTex,
-    bumpScale: 0.65,
+    normalMap: marsRockPbr.normalMap,
+    roughnessMap: marsRockPbr.roughnessMap,
     roughness: 0.84,
   });
 
@@ -240,11 +244,17 @@ export function buildMarsBiome(target: THREE.Group, random: () => number) {
   const craterRimMat = new THREE.MeshStandardMaterial({
     color: 0xe6b59c,
     map: basaltTex,
-    bumpMap: basaltTex,
-    bumpScale: 0.52,
+    normalMap: marsRockPbr.normalMap,
+    roughnessMap: marsRockPbr.roughnessMap,
     roughness: 0.94,
   });
-  const craterFloorMat = new THREE.MeshStandardMaterial({ color: 0x451c15, roughness: 1 });
+  const craterFloorMat = new THREE.MeshStandardMaterial({
+    color: 0x6e2e24,
+    map: marsRockPbr.map,
+    normalMap: marsRockPbr.normalMap,
+    roughnessMap: marsRockPbr.roughnessMap,
+    roughness: 0.98,
+  });
   const craterCount = 72;
   const craterRims = new THREE.InstancedMesh(new THREE.TorusGeometry(5, 0.75, 5, 14), craterRimMat, craterCount);
   const craterFloors = new THREE.InstancedMesh(new THREE.CircleGeometry(4.6, 14), craterFloorMat, craterCount);
@@ -380,7 +390,14 @@ export function buildMarsBiome(target: THREE.Group, random: () => number) {
     pipeGroup.position.set(pt.x, elev, pt.z);
     pipeGroup.rotation.y = roadHeading(600);
 
-    const pipeMat = new THREE.MeshStandardMaterial({ color: 0xc97b42, metalness: 0.55, roughness: 0.42 });
+    const pipeMat = new THREE.MeshStandardMaterial({
+      color: 0xc97b42,
+      map: marsMetalPbr.map,
+      normalMap: marsMetalPbr.normalMap,
+      roughnessMap: marsMetalPbr.roughnessMap,
+      metalness: 0.55,
+      roughness: 0.42,
+    });
     const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 42, 10), pipeMat);
     pipe.rotation.z = Math.PI / 2;
     pipe.position.set(0, 10.5, 0);
@@ -419,7 +436,13 @@ export function buildMarsBiome(target: THREE.Group, random: () => number) {
     emissive: 0xffa838,
     emissiveIntensity: 2.2,
   });
-  const hydroGreenMat = new THREE.MeshStandardMaterial({ color: 0x3ca84f, roughness: 0.82, flatShading: true });
+  const hydroGreenMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: marsFoliagePbr.map,
+    normalMap: marsFoliagePbr.normalMap,
+    roughnessMap: marsFoliagePbr.roughnessMap,
+    roughness: 0.84,
+  });
 
   const domeSpecs: { z: number; side: -1 | 1; dist: number; radius: number }[] = [
     { z: 625, side: -1, dist: 24, radius: 9.5 },
@@ -811,7 +834,14 @@ export function buildMarsBiome(target: THREE.Group, random: () => number) {
   }
 
   // --- 15. Animated Martian Wind Turbines on Canyon Ridges ---
-  const turbineMat = new THREE.MeshStandardMaterial({ color: 0xecf1f5, metalness: 0.35, roughness: 0.32 });
+  const turbineMat = new THREE.MeshStandardMaterial({
+    color: 0xecf1f5,
+    map: marsMetalPbr.map,
+    normalMap: marsMetalPbr.normalMap,
+    roughnessMap: marsMetalPbr.roughnessMap,
+    metalness: 0.35,
+    roughness: 0.32,
+  });
   const bladeMat = new THREE.MeshStandardMaterial({ color: 0xf7f9fb, metalness: 0.2, roughness: 0.3 });
   const turbineSpecs: { z: number; side: -1 | 1; dist: number }[] = [
     { z: 685, side: 1, dist: 36 },

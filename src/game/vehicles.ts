@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { addRoundedBox, mergeStaticMeshes } from './geometry';
-import { getCarPaintTexture, getGlassTexture, getRimTexture, getTireTexture, makeLiveryTexture } from './textures';
+import { getCarPaintTexture, getGlassTexture, getPbrMaterialSet, getRimTexture, getTireTexture, makeLiveryTexture } from './textures';
 import { CockpitDashboard, RaceCar } from './types';
 
 export function addWheel(
@@ -75,6 +75,9 @@ export function addWheel(
   const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.4, cylinderSegments, 1, true), rimMaterial);
   rim.rotation.z = Math.PI / 2;
   wheel.add(rim);
+  const innerDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.36, cylinderSegments), brakeMaterial);
+  innerDrum.rotation.z = Math.PI / 2;
+  wheel.add(innerDrum);
   for (const side of [-1, 1]) {
     const lip = new THREE.Mesh(new THREE.TorusGeometry(0.29, 0.025, lipRadialSegments, lipTubularSegments), rimMaterial);
     lip.rotation.y = Math.PI / 2;
@@ -97,7 +100,7 @@ export function addWheel(
   spokes.instanceMatrix.needsUpdate = true;
   wheel.add(spokes);
 
-  const brake = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.035, cylinderSegments), brakeMaterial);
+  const brake = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.05, cylinderSegments), brakeMaterial);
   brake.rotation.z = Math.PI / 2;
   wheel.add(brake);
   addRoundedBox(wheel, [0.08, 0.16, 0.12], [0.24, 0.18, 0], caliperMaterial, 0.02, 3);
@@ -194,7 +197,7 @@ export function createCockpitInterior(
   const driverX = isF1 ? 0 : -0.38;
   const eye = new THREE.Vector3(
     driverX,
-    isF1 ? 1.22 : roofY - (cabinHeight > 0.9 ? 0.34 : 0.25),
+    isF1 ? 1.56 : roofY - (cabinHeight > 0.9 ? 0.12 : 0.06),
     isF1 ? 0.12 : 0.28,
   );
   const dashboardY = eye.y - (isF1 ? 0.34 : 0.42);
@@ -325,7 +328,8 @@ export function createCockpitInterior(
     }
     addRoundedBox(parent, [0.22, 0.18, 0.75], [0, eye.y - 0.72, 0.35], dark, 0.04, 5);
 
-    const frameTop = isCabrio ? eye.y + 0.42 : roofY - 0.06;
+    const cockpitRoofY = Math.max(roofY + 0.22, eye.y + 0.44);
+    const frameTop = isCabrio ? eye.y + 0.44 : cockpitRoofY - 0.05;
     const frameBottom = dashboardY + 0.12;
     const frameZ = -0.78;
     for (const side of [-1, 1]) {
@@ -340,7 +344,7 @@ export function createCockpitInterior(
     }
     addRoundedBox(parent, [cabinWidth, 0.07, 0.08], [0, frameTop, frameZ], dark, 0.02, 4);
     if (!isCabrio) {
-      addRoundedBox(parent, [cabinWidth, 0.06, cabinLength], [0, roofY, 0.25], paint, 0.03, 5);
+      addRoundedBox(parent, [cabinWidth, 0.06, cabinLength], [0, cockpitRoofY, 0.25], paint, 0.03, 5);
     }
   }
 
@@ -383,15 +387,28 @@ export function createLowDetailCar(color: number, modelIndex: number): RaceCar {
   const wheelZ = isF1 ? 1.65 : length * 0.32;
   const wheelScale = isF1 ? 1.15 : isSUV ? 1.05 : modelIndex === 0 ? 0.82 : isSport ? 1.02 : 0.92;
 
-  const paint = getAiCarMaterial(`paint:${color}`, () => new THREE.MeshStandardMaterial({
+  const aiPaintPbr = getPbrMaterialSet('carpaint', 2, 2);
+  const aiCarbonPbr = getPbrMaterialSet('carbon', 3, 3);
+  const paint = getAiCarMaterial(`paint:${color}`, () => new THREE.MeshPhysicalMaterial({
     color,
+    map: aiPaintPbr.map,
+    normalMap: aiPaintPbr.normalMap,
+    normalScale: new THREE.Vector2(0.32, 0.32),
+    roughnessMap: aiPaintPbr.roughnessMap,
     metalness: 0.45,
-    roughness: 0.28,
+    roughness: 0.24,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.12,
+    envMapIntensity: 1.2,
   }));
-  const dark = getAiCarMaterial('ai:dark', () => new THREE.MeshStandardMaterial({
-    color: 0x11171e,
-    metalness: 0.55,
-    roughness: 0.35,
+  const dark = getAiCarMaterial('ai:dark', () => new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    map: aiCarbonPbr.map,
+    normalMap: aiCarbonPbr.normalMap,
+    roughnessMap: aiCarbonPbr.roughnessMap,
+    metalness: 0.35,
+    roughness: 0.38,
+    clearcoat: 0.65,
   }));
   const headlight = getAiCarMaterial('ai:headlight', () => new THREE.MeshStandardMaterial({
     color: 0xfff2b2,
@@ -506,16 +523,19 @@ export function createDetailedCar(color: number, ai = false, raceNumber = 7, mod
   const wheelZ = isF1 ? 1.65 : length * 0.32;
   const wheelScale = isF1 ? 1.15 : isSUV ? 1.05 : modelIndex === 0 ? 0.82 : isSport ? 1.02 : 0.92;
 
-  const carPaint = getCarPaintTexture();
+  const carPaintPbr = getPbrMaterialSet('carpaint', 2, 2);
+  const carCarbonPbr = getPbrMaterialSet('carbon', 3, 3);
   const paint = new THREE.MeshPhysicalMaterial({
     color,
-    map: carPaint,
-    bumpMap: carPaint,
-    bumpScale: 0.008,
+    map: carPaintPbr.map,
+    normalMap: carPaintPbr.normalMap,
+    normalScale: new THREE.Vector2(0.35, 0.35),
+    roughnessMap: carPaintPbr.roughnessMap,
     metalness: isF1 ? 0.45 : 0.68,
-    roughness: isSport || isF1 ? 0.16 : 0.24,
+    roughness: isSport || isF1 ? 0.16 : 0.22,
     clearcoat: 1,
     clearcoatRoughness: 0.08,
+    envMapIntensity: 1.25,
   });
   const glass = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
@@ -531,8 +551,24 @@ export function createDetailedCar(color: number, ai = false, raceNumber = 7, mod
     side: THREE.DoubleSide,
     depthWrite: false,
   });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x11171e, metalness: 0.65, roughness: 0.3 });
-  const carbon = new THREE.MeshStandardMaterial({ color: 0x171d24, metalness: 0.35, roughness: 0.48 });
+  const carMetalPbr = getPbrMaterialSet('metal_clean', 1, 1);
+  const dark = new THREE.MeshStandardMaterial({
+    color: 0x1a222b,
+    normalMap: carMetalPbr.normalMap,
+    roughnessMap: carMetalPbr.roughnessMap,
+    metalness: 0.65,
+    roughness: 0.34,
+  });
+  const carbon = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    map: carCarbonPbr.map,
+    normalMap: carCarbonPbr.normalMap,
+    roughnessMap: carCarbonPbr.roughnessMap,
+    metalness: 0.32,
+    roughness: 0.38,
+    clearcoat: 0.75,
+    clearcoatRoughness: 0.14,
+  });
   const chrome = new THREE.MeshStandardMaterial({ color: 0xd7e0e8, metalness: 0.95, roughness: 0.16 });
   const white = new THREE.MeshStandardMaterial({ color: 0xf7f3e8, metalness: 0.25, roughness: 0.35 });
   const headlight = new THREE.MeshStandardMaterial({ color: 0xfff2b2, emissive: 0xffe6a0, emissiveIntensity: 2.2, roughness: 0.18 });

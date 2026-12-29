@@ -10,6 +10,7 @@ import {
   getTropicalCanopyTexture,
   getUsFlagTexture,
 } from './biomeTextures';
+import { getPbrMaterialSet } from './textures';
 import { addBox } from './geometry';
 import {
   addFlickerPointLight,
@@ -107,11 +108,12 @@ export function buildAntarcticaBiome(target: THREE.Group, random: () => number) 
     transparent: true,
     opacity: 0.88,
   });
+  const snowPbr = getPbrMaterialSet('snow', 3, 3);
   const solidIceMat = new THREE.MeshStandardMaterial({
     color: 0xe6f8ff,
     map: iceTex,
-    bumpMap: iceTex,
-    bumpScale: 0.52,
+    normalMap: snowPbr.normalMap,
+    roughnessMap: snowPbr.roughnessMap,
     roughness: 0.24,
   });
   const podMat = new THREE.MeshStandardMaterial({
@@ -430,35 +432,47 @@ export function buildAmazonBiome(target: THREE.Group, random: () => number) {
     torches: [],
   };
 
-  const tropBarkTex = getTropicalBarkTexture();
-  const tropCanopyTex = getTropicalCanopyTexture();
+  const tropBarkPbr = getPbrMaterialSet('bark_oak', 1, 3);
+  const palmBarkPbr = getPbrMaterialSet('bark_palm', 1, 3);
+  const tropFoliagePbr = getPbrMaterialSet('jungle', 2, 2);
+  const vineFoliagePbr = getPbrMaterialSet('pine', 1, 3);
   const mayanTex = getMayanStoneTexture();
 
   const trunkMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    map: tropBarkTex,
-    bumpMap: tropBarkTex,
-    bumpScale: 0.28,
-    roughness: 0.96,
+    map: tropBarkPbr.map,
+    normalMap: tropBarkPbr.normalMap,
+    roughnessMap: tropBarkPbr.roughnessMap,
+    roughness: 0.94,
+  });
+  const palmTrunkMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: palmBarkPbr.map,
+    normalMap: palmBarkPbr.normalMap,
+    roughnessMap: palmBarkPbr.roughnessMap,
+    roughness: 0.94,
   });
   const canopyMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    map: tropCanopyTex,
-    bumpMap: tropCanopyTex,
-    bumpScale: 0.24,
-    roughness: 0.84,
+    map: tropFoliagePbr.map,
+    normalMap: tropFoliagePbr.normalMap,
+    roughnessMap: tropFoliagePbr.roughnessMap,
+    roughness: 0.82,
   });
   const palmFrondMat = new THREE.MeshStandardMaterial({
-    color: 0x3ba644,
-    map: tropCanopyTex,
+    color: 0xffffff,
+    map: tropFoliagePbr.map,
+    normalMap: tropFoliagePbr.normalMap,
+    roughnessMap: tropFoliagePbr.roughnessMap,
     roughness: 0.78,
     side: THREE.DoubleSide,
   });
+  const templeRockPbr = getPbrMaterialSet('rock', 3, 3);
   const mayanMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: mayanTex,
-    bumpMap: mayanTex,
-    bumpScale: 0.62,
+    normalMap: templeRockPbr.normalMap,
+    roughnessMap: templeRockPbr.roughnessMap,
     roughness: 0.9,
   });
 
@@ -475,7 +489,12 @@ export function buildAmazonBiome(target: THREE.Group, random: () => number) {
   const kapokCrownsC = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(3.4, 1), canopyMat, kapokCount);
   const kapokVines = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(0.06, 0.09, 9.5, 4),
-    new THREE.MeshStandardMaterial({ color: 0x2a6632, roughness: 1 }),
+    new THREE.MeshStandardMaterial({
+      color: 0xb4dc9c,
+      map: vineFoliagePbr.map,
+      normalMap: vineFoliagePbr.normalMap,
+      roughness: 0.92,
+    }),
     kapokCount,
   );
   const lushTints = [
@@ -532,7 +551,7 @@ export function buildAmazonBiome(target: THREE.Group, random: () => number) {
 
   // --- SPECIES 2: 165 Slender Curved Tropical Palms & Açaí Palms ---
   const palmCount = 165;
-  const palmTrunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.42, 11.5, 6), trunkMat, palmCount);
+  const palmTrunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.42, 11.5, 6), palmTrunkMat, palmCount);
   const palmFronds = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.5, 5.2), palmFrondMat, palmCount * 6);
   for (let i = 0; i < palmCount; i += 1) {
     const side = random() > 0.5 ? 1 : -1;
@@ -817,8 +836,23 @@ export function buildMoonBiome(target: THREE.Group, random: () => number) {
   const solarTex = getSolarCellTexture();
   const hullTex = getSpaceshipHullTexture();
 
-  const lunarMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: lunarRockTex, bumpMap: lunarRockTex, bumpScale: 0.62, roughness: 0.94 });
-  const sciFiMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: sciFiTex, bumpMap: sciFiTex, bumpScale: 0.16, metalness: 0.72, roughness: 0.32 });
+  const lunarPbr = getPbrMaterialSet('rock', 3, 3);
+  const lunarMetalPbr = getPbrMaterialSet('metal', 2, 2);
+  const lunarMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: lunarRockTex,
+    normalMap: lunarPbr.normalMap,
+    roughnessMap: lunarPbr.roughnessMap,
+    roughness: 0.94,
+  });
+  const sciFiMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: sciFiTex,
+    normalMap: lunarMetalPbr.normalMap,
+    roughnessMap: lunarMetalPbr.roughnessMap,
+    metalness: 0.72,
+    roughness: 0.32,
+  });
   const solarMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: solarTex, metalness: 0.68, roughness: 0.16, clearcoat: 1 });
   const goldFoilMat = new THREE.MeshStandardMaterial({ color: 0xe6b53a, metalness: 0.88, roughness: 0.26 });
 
@@ -858,7 +892,13 @@ export function buildMoonBiome(target: THREE.Group, random: () => number) {
   const craterRims = new THREE.InstancedMesh(new THREE.TorusGeometry(4.5, 0.72, 6, 16), lunarMat, craterCount);
   const craterFloors = new THREE.InstancedMesh(
     new THREE.CircleGeometry(4.2, 16),
-    new THREE.MeshStandardMaterial({ color: 0x2c2f36, roughness: 1 }),
+    new THREE.MeshStandardMaterial({
+      color: 0x454952,
+      map: lunarPbr.map,
+      normalMap: lunarPbr.normalMap,
+      roughnessMap: lunarPbr.roughnessMap,
+      roughness: 0.98,
+    }),
     craterCount,
   );
   for (let i = 0; i < craterCount; i += 1) {
@@ -975,8 +1015,9 @@ export function buildMoonBiome(target: THREE.Group, random: () => number) {
     const md = new THREE.Group();
     md.position.set(pt.x, terrainHeight(pt.x, pt.z), pt.z);
     md.rotation.y = -0.35;
+    md.userData.noCollision = true;
     const track = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.4, 72), sciFiMat);
-    track.position.set(0, 16, -24);
+    track.position.set(0, 15.0, -24);
     track.rotation.x = 0.42;
     md.add(track);
     for (let s = 0; s < 5; s += 1) {
@@ -997,6 +1038,13 @@ export function buildMoonBiome(target: THREE.Group, random: () => number) {
     }
     addPulsePointLight(target, md, 0, 14, -10, 0x5ce1e6, 65, 52, 3.0, 0);
     target.add(md);
+    target.userData.massDriver = {
+      group: md,
+      trackCenterY: 15.0,
+      trackCenterZ: -24,
+      halfWidth: 2.35,
+      pitch: 0.42,
+    };
   }
 
   // --- Apollo Gold-Foil Lunar Lander on Blast Pad + Floodlight + Planted Flag + Astronaut (z = 565, left) ---
@@ -1044,7 +1092,15 @@ export function buildMoonBiome(target: THREE.Group, random: () => number) {
   }
 
   // --- Artemis Pressurized Domes + Rotating Deep-Space Radio Dishes ---
-  const whiteDomeMat = new THREE.MeshStandardMaterial({ color: 0xdce4eb, roughness: 0.38, metalness: 0.28 });
+  const lunarConcretePbr = getPbrMaterialSet('concrete', 2, 2);
+  const whiteDomeMat = new THREE.MeshStandardMaterial({
+    color: 0xe6edf2,
+    map: lunarConcretePbr.map,
+    normalMap: lunarConcretePbr.normalMap,
+    roughnessMap: lunarConcretePbr.roughnessMap,
+    roughness: 0.42,
+    metalness: 0.25,
+  });
   for (const dm of [
     { z: 625, side: 1 as const, dist: 28 },
     { z: 485, side: 1 as const, dist: 32 },

@@ -179,7 +179,7 @@ export const CAR_NAMES = [
   'AUTO SUV',
   'AUTO CABRIO',
   'AUTO SPORTIVA',
-  'AUTO DI FORMULA 1',
+  'MONOPOSTO GP',
 ] as const;
 
 export const LEVELS: LevelTheme[] = [
@@ -382,7 +382,7 @@ export interface RoadPowerUp {
 
 export const yAxis = new THREE.Vector3(0, 1, 0);
 export const clamp = THREE.MathUtils.clamp;
-export const COCKPIT_DEFAULT_PITCH = -0.08;
+export const COCKPIT_DEFAULT_PITCH = -0.03;
 export const COCKPIT_RETURN_DELAY = 1.2;
 export const ROAD_HALF_WIDTH = 9;
 export const ROAD_START_Z = 760;

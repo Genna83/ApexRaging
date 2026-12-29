@@ -33,6 +33,7 @@ import {
 import { ColliderGrid, resolveCircleAgainstGrid } from './colliders';
 import {
   carGroundHeight,
+  createPbrBlendMaterial,
   distanceOutsideRoad,
   FORK_ENTRY_Z,
   FORK_MAX_SPREAD,
@@ -54,7 +55,7 @@ import {
   saveTimeRecord,
   saveUserSettings,
 } from './storage';
-import { getAtmosphereTexture, setMaxTextureAnisotropy } from './textures';
+import { getAtmosphereTexture, preloadAllPbrTextures, setMaxTextureAnisotropy } from './textures';
 import {
   AI_CAR_COUNT,
   AI_COLORS,
@@ -105,7 +106,7 @@ const DEFAULT_RACE_LAPS = 3;
 const F1_POINTS = [25, 18, 15, 12, 10, 8, 6, 4];
 export const AI_DRIVER_NAMES = [
   'L. ROSSI',
-  'M. VERSTAPPEN',
+  'M. VERMEER',
   'K. TANAKA',
   'E. MOREAU',
   'S. VANCE',
@@ -131,8 +132,10 @@ export class RacingGame {
   private activeGhostTrack: [number, number, number, number][] = [];
   private activeCircuit: CircuitData | null = null;
   private prevCircuitS = 0;
+  private playerSectorMask = 0;
   private aiCircuitS: number[] = [];
   private aiCircuitLap: number[] = [];
+  private aiTargetLane: number[] = [];
   private aiTurboTimers: number[] = [];
   private aiGhostTimers: number[] = [];
   private aiGhostVisuals: boolean[] = [];
@@ -236,6 +239,8 @@ export class RacingGame {
   private iceContact = false;
   private oilContact: RoadHazard | null = null;
   private rampContact: RoadHazard | null = null;
+  private rampStuntRoll = 0;
+  private massDriverLaunchCooldown = 0;
   private boostCharge = 0;
   private boostActive = false;
   private slipstreamActive = false;
@@ -315,6 +320,9 @@ export class RacingGame {
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 1000);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     setMaxTextureAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
+    preloadAllPbrTextures((tex) => {
+      if (!this.disposed) this.renderer.initTexture(tex);
+    });
     this.renderer.setSize(width, height);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
     this.renderer.shadowMap.enabled = true;
@@ -374,6 +382,35 @@ export class RacingGame {
     this.scene.add(this.ghostMesh);
     this.bindEvents();
     this.resetCamera('orbit');
+    // Pre-compile the PBR dual-blend transition shader once at startup to eliminate gate-crossing hitches.
+    {
+      const dummyTex = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+      dummyTex.needsUpdate = true;
+      const blendMat = createPbrBlendMaterial({
+        fromMap: dummyTex,
+        fromNormalMap: dummyTex,
+        fromRoughnessMap: dummyTex,
+        fromTint: 0xffffff,
+        toMap: dummyTex,
+        toNormalMap: dummyTex,
+        toRoughnessMap: dummyTex,
+        toTint: 0xffffff,
+        roughness: 0.9,
+        metalness: 0.04,
+        normalScale: 0.8,
+      });
+      const dummyGeo = new THREE.PlaneGeometry(1, 1);
+      const col = new Float32Array(16).fill(1);
+      dummyGeo.setAttribute('color', new THREE.BufferAttribute(col, 4));
+      const dummyMesh = new THREE.Mesh(dummyGeo, blendMat);
+      dummyMesh.position.set(0, -500, 0);
+      this.scene.add(dummyMesh);
+      this.renderer.compile(this.scene, this.camera);
+      this.scene.remove(dummyMesh);
+      dummyGeo.dispose();
+      blendMat.dispose();
+      dummyTex.dispose();
+    }
     this.emitHud(true);
     this.renderer.setAnimationLoop(() => this.animate());
     this.schedulePreload();
@@ -481,9 +518,38 @@ export class RacingGame {
     return samples;
   }
 
-  private getTrackGroundY(x: number, z: number) {
+  private getMassDriverLocal(x: number, z: number): {
+    localX: number;
+    localZ: number;
+    deckY: number;
+  } | null {
+    const envs = [this.environment, this.outgoingEnvironment, this.incomingEnvironment];
+    for (const env of envs) {
+      const md = env?.userData?.massDriver as
+        | { group: THREE.Group; trackCenterY: number; trackCenterZ: number; halfWidth: number; pitch: number }
+        | undefined;
+      if (!env || !md) continue;
+      md.group.updateWorldMatrix(true, false);
+      const local = md.group.worldToLocal(new THREE.Vector3(x, 0, z));
+      if (Math.abs(local.x) <= md.halfWidth && local.z <= 10.5 && local.z >= -57.5) {
+        const deckY =
+          md.group.position.y +
+          md.trackCenterY +
+          (md.trackCenterZ - local.z) * Math.tan(md.pitch) +
+          0.76;
+        return { localX: local.x, localZ: local.z, deckY };
+      }
+    }
+    return null;
+  }
+
+  private getTrackGroundY(x: number, z: number, hintS?: number) {
+    const mdHit = this.getMassDriverLocal(x, z);
+    if (mdHit && (!this.player || this.player.group.position.y >= mdHit.deckY - 2.6)) {
+      return mdHit.deckY;
+    }
     if (this.activeCircuit) {
-      const proj = projectOntoCircuit(this.activeCircuit, x, z);
+      const proj = projectOntoCircuit(this.activeCircuit, x, z, hintS);
       const roadY = proj.groundY + 0.12;
       if (proj.distance <= this.activeCircuit.halfWidth) return roadY;
       const t = THREE.MathUtils.smoothstep(
@@ -496,9 +562,9 @@ export class RacingGame {
     return carGroundHeight(x, z);
   }
 
-  private getTrackOffroadDist(x: number, z: number) {
+  private getTrackOffroadDist(x: number, z: number, hintS?: number) {
     if (this.activeCircuit) {
-      const proj = projectOntoCircuit(this.activeCircuit, x, z);
+      const proj = projectOntoCircuit(this.activeCircuit, x, z, hintS);
       return Math.max(0, proj.distance - this.activeCircuit.halfWidth);
     }
     return distanceOutsideRoad(x, z);
@@ -1370,10 +1436,10 @@ export class RacingGame {
     }
   }
 
-  private alignCarToGround(car: RaceCar, dt = 0.016) {
+  private alignCarToGround(car: RaceCar, dt = 0.016, hintS?: number) {
     if (car.group.rotation.order !== 'YXZ') car.group.rotation.order = 'YXZ';
     const position = car.group.position;
-    position.y = this.getTrackGroundY(position.x, position.z) + car.airHeight;
+    position.y = this.getTrackGroundY(position.x, position.z, hintS) + car.airHeight;
     let targetTerrainPitch = 0;
     let targetTerrainRoll = 0;
     if (car.airHeight > 0.05) {
@@ -1381,10 +1447,10 @@ export class RacingGame {
     } else {
       const cos = Math.cos(car.heading);
       const sin = Math.sin(car.heading);
-      const frontY = this.getTrackGroundY(position.x - sin * 2, position.z - cos * 2);
-      const rearY = this.getTrackGroundY(position.x + sin * 2, position.z + cos * 2);
-      const rightY = this.getTrackGroundY(position.x + cos * 1.2, position.z - sin * 1.2);
-      const leftY = this.getTrackGroundY(position.x - cos * 1.2, position.z + sin * 1.2);
+      const frontY = this.getTrackGroundY(position.x - sin * 2, position.z - cos * 2, hintS);
+      const rearY = this.getTrackGroundY(position.x + sin * 2, position.z + cos * 2, hintS);
+      const rightY = this.getTrackGroundY(position.x + cos * 1.2, position.z - sin * 1.2, hintS);
+      const leftY = this.getTrackGroundY(position.x - cos * 1.2, position.z + sin * 1.2, hintS);
       targetTerrainPitch = clamp(Math.atan2(frontY - rearY, 4), -0.28, 0.28);
       targetTerrainRoll = clamp(Math.atan2(leftY - rightY, 2.4), -0.25, 0.25);
     }
@@ -1610,7 +1676,9 @@ export class RacingGame {
         });
       });
     }
-    textures.forEach((texture) => this.renderer.initTexture(texture));
+    textures.forEach((texture) => {
+      if (texture.image) this.renderer.initTexture(texture);
+    });
   }
 
   private schedulePreload() {
@@ -1740,6 +1808,7 @@ export class RacingGame {
         this.player.group.position.copy(startPt.pos);
         this.player.heading = startPt.heading;
         this.prevCircuitS = startS;
+        this.playerSectorMask = 0;
       } else {
         this.player.group.position.copy(roadPoint(720));
         this.player.heading = roadHeading(720);
@@ -1751,6 +1820,7 @@ export class RacingGame {
       this.previousPlayerZ = 720;
       this.previousPlayerPosition.copy(this.player.group.position);
       this.aiTurboTimers = [];
+      this.aiTargetLane = [];
       this.aiGhostTimers = [];
       this.aiGhostVisuals = [];
       this.aiLapStartMs = [];
@@ -1889,14 +1959,18 @@ export class RacingGame {
       this.preloadedLevelIndex = null;
       this.preloadedEnvironment = null;
       this.preloadedTransitionZone = null;
-      this.clearPreloadedTransition();
+      window.setTimeout(() => {
+        if (!this.disposed) this.clearPreloadedTransition();
+      }, 160);
     } else if (usePreloadedRight) {
       incoming = this.preloadedRightEnvironment!;
       zone = this.preloadedRightTransitionZone!;
       this.preloadedRightLevelIndex = null;
       this.preloadedRightEnvironment = null;
       this.preloadedRightTransitionZone = null;
-      this.clearPreloadedTransition();
+      window.setTimeout(() => {
+        if (!this.disposed) this.clearPreloadedTransition();
+      }, 160);
     } else {
       this.clearPreloadedTransition();
       incoming = new THREE.Group();
@@ -1980,10 +2054,12 @@ export class RacingGame {
     const initialCar = this.gameMode === 'evolution' ? 0 : this.startCar;
     const prevCarModelIndex = this.carModelIndex;
     this.lap = this.gameMode === 'race' ? 0 : 1;
+    this.playerSectorMask = 0;
     this.lapStart = now;
     this.gateStart = now;
     this.runStart = now;
     this.aiTurboTimers = [];
+    this.aiTargetLane = [];
     this.aiGhostTimers = [];
     this.aiGhostVisuals = [];
     this.aiLapStartMs = [];
@@ -2315,12 +2391,19 @@ export class RacingGame {
       1.28,
     );
 
-    // Ability: Berlina Slipstream (drafting behind AI cars).
+    // Ability: Berlina Slipstream (drafting behind AI cars along heading vector).
     let inSlipstream = false;
     if (isSlipstreamCar && car.speed > 14 && !airborne) {
+      const fwdX = -Math.sin(car.heading);
+      const fwdZ = -Math.cos(car.heading);
+      const rightX = Math.cos(car.heading);
+      const rightZ = -Math.sin(car.heading);
       for (const aiCar of this.aiCars) {
-        const dzAhead = car.group.position.z - aiCar.group.position.z;
-        if (dzAhead > 4 && dzAhead < 28 && Math.abs(car.group.position.x - aiCar.group.position.x) < 2.8) {
+        const dx = aiCar.group.position.x - car.group.position.x;
+        const dz = aiCar.group.position.z - car.group.position.z;
+        const aheadDist = dx * fwdX + dz * fwdZ;
+        const latDist = Math.abs(dx * rightX + dz * rightZ);
+        if (aheadDist > 4 && aheadDist < 28 && latDist < 2.8) {
           inSlipstream = true;
           break;
         }
@@ -2398,13 +2481,13 @@ export class RacingGame {
     if (!airborne && Math.abs(car.speed) > 1) {
       // Natural slope gravity: climbs add subtle load, descents add slight momentum.
       const slopePitch = this.activeCircuit
-        ? projectOntoCircuit(this.activeCircuit, car.group.position.x, car.group.position.z).pitch
+        ? projectOntoCircuit(this.activeCircuit, car.group.position.x, car.group.position.z, this.prevCircuitS).pitch
         : roadSlopePitch(car.group.position.z);
       car.speed -= Math.sin(slopePitch) * 6.5 * biome.gravity * dt;
     }
     const baseDrag = airborne ? 0.998 : handbrake ? (isHandbrakeDrift ? 0.99 : 0.945 + (1 - effectiveGrip) * 0.03) : 0.992;
     car.speed *= Math.pow(baseDrag, dt * 60);
-    const offroad = this.getTrackOffroadDist(car.group.position.x, car.group.position.z) > 1;
+    const offroad = this.getTrackOffroadDist(car.group.position.x, car.group.position.z, this.prevCircuitS) > 1;
     if (offroad && !airborne && !isSuvCar) {
       car.speed *= Math.pow(biome.offroadDrag, dt * 60);
     }
@@ -2516,36 +2599,45 @@ export class RacingGame {
     car.pitchAngle = THREE.MathUtils.lerp(car.pitchAngle, targetPitch, suspensionBlend);
     car.rollAngle = THREE.MathUtils.lerp(car.rollAngle, targetRoll, suspensionBlend);
     car.exterior.rotation.x = car.pitchAngle;
-    car.exterior.rotation.z = car.rollAngle;
+    car.exterior.rotation.z = car.rollAngle + this.rampStuntRoll;
 
     car.group.rotation.y = car.heading;
     const travelHeading = car.heading - car.driftAngle * 0.72;
     const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(yAxis, travelHeading);
     car.group.position.addScaledVector(forward, car.speed * dt);
 
-    // Biome crosswind gusts (Desert, Mountain, Antarctica, Mars).
+    // Biome crosswind gusts (Desert, Mountain, Antarctica, Mars) perpendicular to car heading.
     if (biome.crosswind > 0 && Math.abs(car.speed) > 6) {
       const windResist = isF1Car ? 0.55 : isSuvCar ? 0.7 : 1;
       const gust = Math.sin(this.worldTime * 0.65) * Math.cos(this.worldTime * 0.27);
-      car.group.position.x += gust * biome.crosswind * speedRatio * windResist * dt * 1.1;
+      const windForce = gust * biome.crosswind * speedRatio * windResist * dt * 1.1;
+      car.group.position.x += Math.cos(car.heading) * windForce;
+      car.group.position.z -= Math.sin(car.heading) * windForce;
     }
 
     // Vertical physics for low-gravity & ramp jumps.
     if (car.airHeight > 0 || car.verticalSpeed > 0) {
       car.verticalSpeed -= 22 * biome.gravity * dt;
       car.airHeight += car.verticalSpeed * dt;
+      if (this.rampStuntRoll > 0) {
+        this.rampStuntRoll += dt * 7.2;
+        if (this.rampStuntRoll >= Math.PI * 2) this.rampStuntRoll = 0;
+      }
       if (car.airHeight <= 0) {
         car.airHeight = 0;
+        this.rampStuntRoll = 0;
         const impact = Math.min(1, Math.abs(car.verticalSpeed) / 14);
         car.verticalSpeed = 0;
         this.cameraShake = Math.min(1, this.cameraShake + 0.14 + impact * 0.16);
         this.audio.playLandingSound(impact);
       }
+    } else {
+      this.rampStuntRoll = 0;
     }
 
     if (this.activeCircuit) {
-      // Keep car within the circuit arena without any linear highway guardrails or fork islands.
-      const maxArena = 420;
+      // Keep car within the expanded F1 circuit arena.
+      const maxArena = 700;
       if (Math.abs(car.group.position.x) > maxArena) {
         car.group.position.x = clamp(car.group.position.x, -maxArena, maxArena);
         car.speed *= 0.6;
@@ -2560,13 +2652,14 @@ export class RacingGame {
       const currentDetail = LEVELS[this.levelIndex].detail;
       if ((currentDetail === 'city' || currentDetail === 'mountain') && car.airHeight < 1.2) {
         const railLimit = this.activeCircuit.halfWidth + 0.15;
-        const proj = projectOntoCircuit(this.activeCircuit, car.group.position.x, car.group.position.z);
+        const proj = projectOntoCircuit(this.activeCircuit, car.group.position.x, car.group.position.z, this.prevCircuitS);
         const absOff = Math.abs(proj.lateralOffset);
         if (absOff > railLimit && absOff < railLimit + 8) {
           const prevProj = projectOntoCircuit(
             this.activeCircuit,
             this.previousPlayerPosition.x,
             this.previousPlayerPosition.z,
+            this.prevCircuitS,
           );
           const prevAbsOff = Math.abs(prevProj.lateralOffset);
           if (prevAbsOff <= railLimit + 0.6 || absOff > prevAbsOff) {
@@ -2685,7 +2778,7 @@ export class RacingGame {
           const rearWheelWorld = car.group.localToWorld(
             new THREE.Vector3(side * car.rearWheelTrackX, 0.045, car.rearWheelZ),
           );
-          rearWheelWorld.y = this.getTrackGroundY(rearWheelWorld.x, rearWheelWorld.z) + 0.015;
+          rearWheelWorld.y = this.getTrackGroundY(rearWheelWorld.x, rearWheelWorld.z, this.prevCircuitS) + 0.015;
           this.addSkidMark(rearWheelWorld, travelHeading);
         }
       }
@@ -2701,13 +2794,27 @@ export class RacingGame {
     }
 
     if (this.activeCircuit) {
-      this.alignCarToGround(car, dt);
-      const proj = projectOntoCircuit(this.activeCircuit, car.group.position.x, car.group.position.z);
+      this.alignCarToGround(car, dt, this.prevCircuitS);
+      const proj = projectOntoCircuit(this.activeCircuit, car.group.position.x, car.group.position.z, this.prevCircuitS);
       const len = this.activeCircuit.totalLength;
+      if (proj.s >= len * 0.3 && proj.s < len * 0.65 && (this.playerSectorMask & 1) === 0) {
+        this.playerSectorMask |= 1;
+        if ((this.gameMode === 'race' || this.gameMode === 'time_attack') && this.lap >= 1 && this.noticeTimer <= 0) {
+          this.notice = `SETTORE 1 · ${this.formatTime((performance.now() - this.lapStart) / 1000)}`;
+          this.noticeTimer = 1.4;
+        }
+      } else if (proj.s >= len * 0.65 && (this.playerSectorMask & 1) !== 0 && (this.playerSectorMask & 2) === 0) {
+        this.playerSectorMask |= 2;
+        if ((this.gameMode === 'race' || this.gameMode === 'time_attack') && this.lap >= 1 && this.noticeTimer <= 0) {
+          this.notice = `SETTORE 2 · ${this.formatTime((performance.now() - this.lapStart) / 1000)}`;
+          this.noticeTimer = 1.4;
+        }
+      }
       if (this.prevCircuitS > len * 0.72 && proj.s < len * 0.28) {
         const now = performance.now();
         if (this.gameMode === 'race' && this.lap === 0) {
           this.lap = 1;
+          this.playerSectorMask = 0;
           this.lapStart = now;
           this.gateStart = now;
           this.prevCircuitS = proj.s;
@@ -2716,6 +2823,8 @@ export class RacingGame {
           });
           return;
         }
+        if (this.playerSectorMask === 3) {
+          this.playerSectorMask = 0;
         const lapMs = now - this.lapStart;
         const lapFormatted = this.formatTime(lapMs / 1000);
         this.lastGateTime = lapFormatted;
@@ -2777,6 +2886,9 @@ export class RacingGame {
         this.ghostSamples = [];
         this.ghostRecordTimer = 0;
         this.emitHud(true);
+        } else {
+          this.playerSectorMask = 0;
+        }
       }
       this.prevCircuitS = proj.s;
       car.wheels.forEach((wheel) => {
@@ -3003,7 +3115,7 @@ export class RacingGame {
     if (this.activeCircuit) {
       if (this.raceCountdown > 0) {
         car.speed = 0;
-        this.alignCarToGround(car, dt);
+        this.alignCarToGround(car, dt, this.aiCircuitS[index]);
         return;
       }
       if (!car.previousPosition) car.previousPosition = car.group.position.clone();
@@ -3013,8 +3125,9 @@ export class RacingGame {
       const len = this.activeCircuit.totalLength;
       const biome = LEVELS[this.levelIndex].physics;
       let desiredSpeed = this.getAiSpeed(index);
+      let racingLineLane = 0;
       if (this.gameMode === 'race') {
-        // Look ahead along circuit curvature so AI brakes into tight hairpins and accelerates out.
+        // Look ahead along circuit curvature so AI brakes into tight hairpins, hugs the apex, and respects biome grip.
         const samples = this.activeCircuit.samples;
         const count = samples.length;
         const stepLen = len / count;
@@ -3022,11 +3135,19 @@ export class RacingGame {
         const lookStart = Math.round(12 / stepLen);
         const lookEnd = Math.round(62 / stepLen);
         let curvSum = 0;
+        let signedCurv = 0;
         for (let k = lookStart; k <= lookEnd; k += 1) {
-          curvSum += Math.abs(samples[(curIdx + k) % count].curvature);
+          const c = samples[(curIdx + k) % count].curvature;
+          curvSum += Math.abs(c);
+          signedCurv += c;
         }
-        const cornerFactor = clamp(1 - curvSum * 0.42, 0.56, 1.0);
+        const gripPenalty = clamp(1.1 - biome.grip * 0.15, 0.92, 1.15);
+        const cornerFactor = clamp(1 - curvSum * 0.42 * gripPenalty, 0.5, 1.0);
         desiredSpeed *= cornerFactor;
+        if (Math.abs(signedCurv) > 0.08) {
+          // Hug inside apex on sharper corners
+          racingLineLane = clamp(Math.sign(signedCurv) * Math.min(5.2, Math.abs(signedCurv) * 14), -5.2, 5.2);
+        }
       }
       if (car.spinTimer > 0) {
         car.spinTimer = Math.max(0, car.spinTimer - dt);
@@ -3044,18 +3165,22 @@ export class RacingGame {
         }
       }
       car.aiTime += dt;
-      if (car.aiTime > 1.8 && car.spinTimer <= 0) {
+      if (car.aiTime > 2.2 && car.spinTimer <= 0) {
         car.aiTime = 0;
+        const curTargetLane = this.aiTargetLane[index] ?? car.lane;
         if (this.gameMode === 'race') {
           // Overtake slower AI directly ahead or aim for nearby uncollected power-ups
-          let chosenLane = clamp(car.lane + (Math.random() - 0.5) * 4.2, -6.2, 6.2);
+          let chosenLane =
+            Math.abs(racingLineLane) > 1.2
+              ? clamp(racingLineLane + (Math.random() - 0.5) * 1.4, -5.8, 5.8)
+              : clamp(curTargetLane + (Math.random() - 0.5) * 2.8, -5.8, 5.8);
           const myS = this.aiCircuitS[index] ?? 0;
           for (let otherIdx = 0; otherIdx < this.aiCars.length; otherIdx += 1) {
             if (otherIdx === index) continue;
             const other = this.aiCars[otherIdx];
             const ds = ((this.aiCircuitS[otherIdx] ?? 0) - myS + len) % len;
-            if (ds > 2 && ds < 22 && Math.abs(other.lane - car.lane) < 2.8) {
-              chosenLane = other.lane >= 0 ? clamp(other.lane - 3.6, -6.0, 6.0) : clamp(other.lane + 3.6, -6.0, 6.0);
+            if (ds > 2 && ds < 24 && Math.abs(other.lane - car.lane) < 2.8) {
+              chosenLane = other.lane >= 0 ? clamp(other.lane - 3.4, -5.8, 5.8) : clamp(other.lane + 3.4, -5.8, 5.8);
               break;
             }
           }
@@ -3066,19 +3191,27 @@ export class RacingGame {
               (pu.group.position.x - car.group.position.x) ** 2 +
               (pu.group.position.z - car.group.position.z) ** 2;
             if (distSq < 1200) {
-              const puProj = projectOntoCircuit(this.activeCircuit, pu.group.position.x, pu.group.position.z);
+              const puProj = projectOntoCircuit(this.activeCircuit, pu.group.position.x, pu.group.position.z, myS);
               const ds = (puProj.s - myS + len) % len;
-              if (ds > 4 && ds < 34) {
-                chosenLane = clamp(puProj.lateralOffset, -6.0, 6.0);
+              if (ds > 6 && ds < 36) {
+                chosenLane = clamp(puProj.lateralOffset, -5.8, 5.8);
                 break;
               }
             }
           }
-          car.lane = chosenLane;
+          this.aiTargetLane[index] = chosenLane;
         } else {
-          car.lane = clamp(car.lane + (Math.random() - 0.5) * 4.5, -6.2, 6.2);
+          this.aiTargetLane[index] = clamp(curTargetLane + (Math.random() - 0.5) * 3.6, -6.0, 6.0);
         }
       }
+      const prevLane = car.lane;
+      if (car.spinTimer <= 0) {
+        const goalLane = this.aiTargetLane[index] ?? car.lane;
+        const laneDiff = goalLane - car.lane;
+        const maxLaneStep = 3.4 * dt; // Smooth, natural ~3.4 m/s lateral lane-change speed
+        car.lane += clamp(laneDiff, -maxLaneStep, maxLaneStep);
+      }
+      const laneVel = (car.lane - prevLane) / Math.max(dt, 0.001);
       const prevS = this.aiCircuitS[index] ?? 0;
       const nextRaw = prevS + car.speed * dt;
       if (nextRaw >= len) {
@@ -3111,15 +3244,20 @@ export class RacingGame {
       }
       this.aiCircuitS[index] = (nextRaw + len) % len;
       const target = circuitPointAt(this.activeCircuit, this.aiCircuitS[index], car.lane);
-      car.group.position.x = THREE.MathUtils.lerp(car.group.position.x, target.pos.x, Math.min(1, dt * 14));
-      car.group.position.z = THREE.MathUtils.lerp(car.group.position.z, target.pos.z, Math.min(1, dt * 14));
+      car.group.position.x = target.pos.x;
+      car.group.position.z = target.pos.z;
       if (car.spinTimer <= 0) {
-        let dHeading = target.heading - car.heading;
+        const laneYaw = clamp(-laneVel * 0.052, -0.22, 0.22);
+        let dHeading = target.heading + laneYaw - car.heading;
         dHeading = Math.atan2(Math.sin(dHeading), Math.cos(dHeading));
-        car.heading += dHeading * Math.min(1, dt * 12);
+        car.heading += dHeading * Math.min(1, dt * 7.5);
+        car.steerAngle = THREE.MathUtils.lerp(car.steerAngle, clamp(-laneVel * 0.07, -0.32, 0.32), Math.min(1, dt * 8));
+        car.frontWheelPivots.forEach((pivot) => {
+          pivot.rotation.y = car.steerAngle;
+        });
       }
       car.group.rotation.y = car.heading;
-      this.alignCarToGround(car, dt);
+      this.alignCarToGround(car, dt, this.aiCircuitS[index]);
       car.wheels.forEach((wheel) => {
         wheel.rotation.x += car.speed * dt * 2;
       });
@@ -3142,10 +3280,11 @@ export class RacingGame {
     car.aiTime += dt;
     if (car.aiTime > 5 && !airborne && !spinning) {
       car.aiTime = 0;
-      car.lane = clamp(car.lane + (Math.random() - 0.5) * 5, -5.5, 5.5);
+      const curGoal = this.aiTargetLane[index] ?? car.lane;
+      this.aiTargetLane[index] = clamp(curGoal + (Math.random() - 0.5) * 4.5, -5.5, 5.5);
     }
 
-    // Basic traffic avoidance: steer around slower AI cars directly ahead.
+    // Basic traffic avoidance: steer smoothly around slower AI cars directly ahead.
     const desiredSpeed = this.getAiSpeed(index);
     let targetSpeed = desiredSpeed;
     if (!airborne && !spinning) {
@@ -3153,14 +3292,18 @@ export class RacingGame {
         if (otherIndex === index) continue;
         const other = this.aiCars[otherIndex];
         const dzAhead = car.group.position.z - other.group.position.z;
-        if (dzAhead > 3 && dzAhead < 18 && Math.abs(car.group.position.x - other.group.position.x) < 3.1) {
+        if (dzAhead > 3 && dzAhead < 20 && Math.abs(car.group.position.x - other.group.position.x) < 3.1) {
           const dodgeDir = car.lane <= other.lane ? -1 : 1;
           const candidateLane = clamp(car.lane + dodgeDir * 3.2, -5.5, 5.5);
-          car.lane = Math.abs(candidateLane - other.lane) > 2.2 ? candidateLane : clamp(-other.lane, -5.5, 5.5);
+          this.aiTargetLane[index] = Math.abs(candidateLane - other.lane) > 2.2 ? candidateLane : clamp(-other.lane, -5.5, 5.5);
           targetSpeed = Math.min(targetSpeed, other.speed * 0.96);
           break;
         }
       }
+      const goalLane = this.aiTargetLane[index] ?? car.lane;
+      const laneDiff = goalLane - car.lane;
+      const maxLaneStep = 3.2 * dt;
+      car.lane += clamp(laneDiff, -maxLaneStep, maxLaneStep);
     }
 
     if (spinning) {
@@ -3213,10 +3356,13 @@ export class RacingGame {
 
     if (!spinning) {
       const iceSliding = (car.iceSlideTimer ?? 0) > 0;
-      const desiredYaw = targetHeading + (iceSliding ? (car.iceSlideDir ?? 1) * 0.28 * Math.sin(this.worldTime * 8 + index) : 0);
+      const laneYaw = iceSliding
+        ? (car.iceSlideDir ?? 1) * 0.28 * Math.sin(this.worldTime * 8 + index)
+        : clamp(-lateralDelta * 0.036, -0.22, 0.22);
+      const desiredYaw = targetHeading + laneYaw;
       let dHeading = desiredYaw - car.heading;
       dHeading = Math.atan2(Math.sin(dHeading), Math.cos(dHeading));
-      car.heading += dHeading * Math.min(1, dt * (airborne ? 1.5 : 4.2));
+      car.heading += dHeading * Math.min(1, dt * (airborne ? 1.5 : 5.5));
     }
 
     car.steerAngle = THREE.MathUtils.lerp(car.steerAngle, clamp(-lateralDelta * 0.08, -0.35, 0.35), Math.min(1, dt * 8));
@@ -3294,6 +3440,37 @@ export class RacingGame {
 
   private handleRoadHazards(dt: number) {
     const car = this.player;
+    this.massDriverLaunchCooldown = Math.max(0, this.massDriverLaunchCooldown - dt);
+    const mdHit = this.getMassDriverLocal(car.group.position.x, car.group.position.z);
+    if (mdHit && car.airHeight <= 0.35 && car.group.position.y >= mdHit.deckY - 2.2) {
+      if (car.speed > 4) {
+        const maxBoosted = (this.playerMaxSpeed / 3.6) * 1.62;
+        car.speed = Math.min(maxBoosted, car.speed + 52 * dt);
+        this.boostActive = true;
+        if (this.noticeTimer <= 0) {
+          this.notice = '⚡ MASS DRIVER ATTIVO · ACCELERAZIONE!';
+          this.noticeTimer = 0.8;
+        }
+      }
+      if (mdHit.localZ <= -51.5 && this.massDriverLaunchCooldown <= 0 && car.speed > 12) {
+        this.massDriverLaunchCooldown = 3.0;
+        car.verticalSpeed = Math.max(18.5, car.speed * 0.52);
+        car.airHeight = 0.36;
+        this.turboTimer = Math.max(this.turboTimer, 2.8);
+        this.boostCharge = 100;
+        this.rampStuntRoll = 0.01;
+        this.spawnFirework();
+        this.audio.playFireworkSound();
+        this.audio.playBoostSound();
+        this.triggerImpactFeedback('turbo', 0.28, 7.5, 0.78, 0.35);
+        const bonus = this.registerComboAction('MASS DRIVER 360°', 2.0);
+        this.notice =
+          bonus > 0
+            ? `🛸 MASS DRIVER SPAZIALE ×${this.getComboMultiplier()} · +${bonus.toFixed(1)}s!`
+            : '🛸 EASTER EGG · MASS DRIVER LANCIO SPAZIALE!';
+        this.noticeTimer = 2.4;
+      }
+    }
     const isSuvCar = this.carModelIndex === 2;
     const isAgilityCar = this.carModelIndex === 0;
     const biome = LEVELS[this.levelIndex].physics;
@@ -3324,20 +3501,29 @@ export class RacingGame {
 
       if (hazard.type === 'ramp') {
         inRamp = hazard;
-        if (this.rampContact !== hazard && car.speed > 10 && car.airHeight <= 0.15) {
-          const launchBoost = biome.gravity < 0.6 ? 0.34 : 0.42;
-          car.verticalSpeed = clamp(car.speed * launchBoost, 6.5, 14.5);
-          car.airHeight = Math.max(car.airHeight, 0.18);
-          this.cameraShake = Math.min(1, this.cameraShake + 0.12);
-          const bonus = this.registerComboAction('SALTO', 0.7);
+        if (this.rampContact !== hazard && car.speed > 8 && car.airHeight <= 0.2) {
+          const launchBoost = biome.gravity < 0.6 ? 0.38 : 0.46;
+          car.verticalSpeed = clamp(car.speed * launchBoost, 8.5, 16.5);
+          car.airHeight = Math.max(car.airHeight, 0.22);
+          car.speed = Math.min((this.playerMaxSpeed / 3.6) * 1.38, car.speed + 8);
+          this.turboTimer = Math.max(this.turboTimer, 1.6);
+          this.boostCharge = clamp(this.boostCharge + 35, 0, 100);
+          const detail = LEVELS[this.levelIndex].detail;
+          if (detail === 'moon' || detail === 'mars') {
+            this.rampStuntRoll = 0.01;
+          }
+          const bonus = this.registerComboAction(
+            detail === 'moon' || detail === 'mars' ? 'HYPER RAMPA 360°' : 'HYPER RAMPA',
+            1.0,
+          );
           this.notice =
             bonus > 0
-              ? `RAMPA ×${this.getComboMultiplier()} · +${bonus.toFixed(1)}s!`
-              : biome.gravity < 0.6
-                ? 'SALTO BASSA GRAVITÀ!'
-                : 'RAMPA · DECOLLO!';
-          this.noticeTimer = 1.4;
+              ? `🚀 HYPER RAMPA ×${this.getComboMultiplier()} · +${bonus.toFixed(1)}s!`
+              : '🚀 RAMPA · TURBO DECOLLO!';
+          this.noticeTimer = 1.8;
           this.audio.playBoostSound();
+          this.triggerImpactFeedback('turbo', 0.22, 6.0, 0.72, 0.3);
+          this.spawnBoostFlame(car.group.position.clone(), car.heading);
         }
       } else if (hazard.type === 'ice') {
         if (this.ghostPowerTimer <= 0) inIce = true;
@@ -3453,7 +3639,7 @@ export class RacingGame {
     ];
     const fwdX = -Math.sin(car.heading);
     const fwdZ = -Math.cos(car.heading);
-    const carBottomY = this.getTrackGroundY(car.group.position.x, car.group.position.z) + car.airHeight;
+    const carBottomY = this.getTrackGroundY(car.group.position.x, car.group.position.z, this.prevCircuitS) + car.airHeight;
     const carTopY = carBottomY + 1.4;
     const sampleOffsets = [1.15, -1.15];
     let anyHit = false;
@@ -3499,7 +3685,7 @@ export class RacingGame {
     }
 
     car.group.position.y =
-      this.getTrackGroundY(car.group.position.x, car.group.position.z) + car.airHeight;
+      this.getTrackGroundY(car.group.position.x, car.group.position.z, this.prevCircuitS) + car.airHeight;
 
     if (car.collisionCooldown <= 0 && Math.abs(prevSpeed) > 4.5) {
       car.collisionCooldown = 0.45;
@@ -4319,10 +4505,19 @@ export class RacingGame {
   private setCarGhostVisual(car: RaceCar, active: boolean) {
     car.exterior.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      for (const mat of mats) {
+      const isArray = Array.isArray(obj.material);
+      const mats = isArray ? [...obj.material] : [obj.material];
+      let replaced = false;
+      for (let i = 0; i < mats.length; i += 1) {
+        let mat = mats[i];
         if (!mat || !(mat instanceof THREE.MeshStandardMaterial)) continue;
         if (active) {
+          if (mat.userData.sharedMaterial) {
+            mat = mat.clone();
+            mat.userData.sharedMaterial = false;
+            mats[i] = mat;
+            replaced = true;
+          }
           if (mat.userData.origOpacity === undefined) {
             mat.userData.origOpacity = mat.opacity;
             mat.userData.origTransparent = mat.transparent;
@@ -4333,6 +4528,9 @@ export class RacingGame {
           mat.opacity = mat.userData.origOpacity as number;
           mat.transparent = mat.userData.origTransparent as boolean;
         }
+      }
+      if (replaced) {
+        obj.material = isArray ? mats : mats[0];
       }
     });
   }

@@ -4,6 +4,7 @@ import { PowerUpType, RoadHazardType } from './types';
 export function makeRoadHazard(type: RoadHazardType) {
   const group = new THREE.Group();
   if (type === 'ramp') {
+    group.userData.noCollision = true;
     const rampMat = new THREE.MeshStandardMaterial({
       color: 0x2a3440,
       metalness: 0.45,
