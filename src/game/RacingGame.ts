@@ -688,6 +688,7 @@ export class RacingGame {
   }
 
   private updateQualityMonitor(rawDt: number) {
+    if (this.vrActive) return;
     const active = this.started && !this.paused && !this.gameOver && !this.finished;
     const nextTier = this.qualityMonitor.sample(rawDt, active);
     if (nextTier) this.applyQualityTier(nextTier);
@@ -858,13 +859,16 @@ export class RacingGame {
         }
         this.vrMenu.setVisible(true);
       }
-      // Meta Quest VR GPU optimizations: Fixed Foveated Rendering + 0.78x framebuffer scale + disable heavy shadow pass
+      // Meta Quest VR GPU optimizations: Fixed Foveated Rendering + 0.62x framebuffer scale + low quality tier + no IBL/shadows
+      this.applyQualityTier('low');
+      this.scene.environment = null;
       this.renderer.xr.setFoveation(1.0);
-      this.renderer.xr.setFramebufferScaleFactor(0.78);
+      this.renderer.xr.setFramebufferScaleFactor(0.62);
       this.renderer.shadowMap.enabled = false;
       this.lightingRig.sun.castShadow = false;
+      for (const l of this.lightingRig.accentLights) l.intensity = 0;
       this.camera.near = 0.25;
-      this.camera.far = 480;
+      this.camera.far = 260;
       this.camera.updateProjectionMatrix();
 
       session.addEventListener('end', () => {
@@ -872,6 +876,8 @@ export class RacingGame {
         this.vrActive = false;
         this.vrMenu.setVisible(false);
         if (this.disposed) return;
+        this.scene.environment = this.envRenderTarget?.texture ?? null;
+        this.applyQualityTier('high');
         this.renderer.shadowMap.enabled = true;
         this.lightingRig.sun.castShadow = true;
         this.camera.near = this.mode === 'cockpit' ? 0.05 : 0.1;
@@ -4467,7 +4473,8 @@ export class RacingGame {
   private updateCockpitDashboard(dt: number) {
     if (this.mode !== 'cockpit' || !this.player.dashboard) return;
     this.dashboardTimer += dt;
-    if (this.dashboardTimer < 0.05) return;
+    const minInterval = this.vrActive ? 0.1 : 0.05;
+    if (this.dashboardTimer < minInterval) return;
     this.dashboardTimer = 0;
 
     const { canvas, context, texture } = this.player.dashboard;
@@ -4588,6 +4595,13 @@ export class RacingGame {
       context.fillStyle = this.boostActive ? '#ff5a36' : '#5ce1e6';
       context.fillRect(20, h - 18, ((w - 40) * this.boostCharge) / 100, 8);
     }
+    if (this.vrActive) {
+      context.fillStyle = '#8fa6b3';
+      context.font = 'bold 17px Arial';
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
+      context.fillText('[Y] MENU', w / 2, h - 44);
+    }
 
     texture.needsUpdate = true;
   }
@@ -4663,7 +4677,8 @@ export class RacingGame {
   }
 
   private emitHud(force = false) {
-    if (!force && this.hudTimer < 0.1) return;
+    const hudInterval = this.vrActive ? 1.0 : 0.1;
+    if (!force && this.hudTimer < hudInterval) return;
     this.hudTimer = 0;
     const speed = Math.round(Math.abs(this.player.speed) * 3.6);
     const currentTheme = LEVELS[this.levelIndex];
@@ -4918,14 +4933,16 @@ export class RacingGame {
       }
     }
     if (this.transitionActive && !this.gameOver && !this.finished) this.updateTransition();
-    if (!this.vrActive) this.updateSunShadow();
+    if (!this.vrActive) {
+      this.updateSunShadow();
+      updatePooledAccentLights(
+        this.lightingRig,
+        [this.environment, this.outgoingEnvironment, this.incomingEnvironment],
+        this.player.group.position,
+        this.worldTime,
+      );
+    }
     this.lightingRig.skyMaterial.uniforms.uTime.value = this.worldTime;
-    updatePooledAccentLights(
-      this.lightingRig,
-      [this.environment, this.outgoingEnvironment, this.incomingEnvironment],
-      this.player.group.position,
-      this.worldTime,
-    );
     this.updateTunnelDarkness(dt);
     this.updateAudio();
     if (this.started || this.renderer.xr.isPresenting) this.updateCamera(dt);

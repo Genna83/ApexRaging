@@ -127,6 +127,8 @@ function createCurvedPanelGeometry(width: number, height: number, curveDepth = 0
 export class VrMenuSystem {
   public readonly root = new THREE.Group();
   private readonly panelMesh: THREE.Mesh;
+  private readonly panelMat: THREE.MeshBasicMaterial;
+  private readonly frameMat: THREE.MeshBasicMaterial;
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly texture: THREE.CanvasTexture;
@@ -178,25 +180,27 @@ export class VrMenuSystem {
     this.texture.anisotropy = 4;
 
     const panelGeo = createCurvedPanelGeometry(PANEL_W, PANEL_H, 0.14);
-    const panelMat = new THREE.MeshBasicMaterial({
+    this.panelMat = new THREE.MeshBasicMaterial({
       map: this.texture,
       transparent: true,
       opacity: 0.96,
       side: THREE.DoubleSide,
     });
-    this.panelMesh = new THREE.Mesh(panelGeo, panelMat);
+    this.panelMesh = new THREE.Mesh(panelGeo, this.panelMat);
+    this.panelMesh.renderOrder = 14;
     this.root.add(this.panelMesh);
 
     // Subtle glowing frame backing
     const frameGeo = createCurvedPanelGeometry(PANEL_W + 0.04, PANEL_H + 0.04, 0.14);
-    const frameMat = new THREE.MeshBasicMaterial({
+    this.frameMat = new THREE.MeshBasicMaterial({
       color: 0x0b1620,
       transparent: true,
       opacity: 0.72,
       side: THREE.DoubleSide,
     });
-    const frameMesh = new THREE.Mesh(frameGeo, frameMat);
+    const frameMesh = new THREE.Mesh(frameGeo, this.frameMat);
     frameMesh.position.z = -0.012;
+    frameMesh.renderOrder = 13;
     this.root.add(frameMesh);
 
     // Setup 2 WebXR controllers attached to vrRig so they track in seated/standing space.
@@ -217,14 +221,17 @@ export class VrMenuSystem {
       const rayMat = new THREE.LineBasicMaterial({
         color: 0x5ce1e6,
         transparent: true,
-        opacity: 0.8,
+        opacity: 0.85,
+        depthTest: false,
       });
       const rayLine = new THREE.Line(rayGeo, rayMat);
+      rayLine.renderOrder = 16;
       ctrl.add(rayLine);
 
       const cursorGeo = new THREE.SphereGeometry(0.016, 12, 12);
-      const cursorMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
+      const cursorMat = new THREE.MeshBasicMaterial({ color: 0xffd166, depthTest: false });
       const cursor = new THREE.Mesh(cursorGeo, cursorMat);
+      cursor.renderOrder = 17;
       cursor.visible = false;
       ctrl.add(cursor);
 
@@ -271,9 +278,18 @@ export class VrMenuSystem {
     if (mode === 'menu') {
       this.root.position.set(-0.68, 0.08, -2.05);
       this.root.rotation.y = 0.22;
+      this.panelMat.depthTest = true;
+      this.panelMat.depthWrite = true;
+      this.frameMat.depthTest = true;
+      this.frameMat.depthWrite = true;
     } else if (mode === 'pause' || mode === 'finish') {
       this.root.position.set(0, 0.14, -1.78);
       this.root.rotation.y = 0;
+      // Render Pause/Finish overlay always on top of car hood/walls so it's never occluded in cockpit!
+      this.panelMat.depthTest = false;
+      this.panelMat.depthWrite = false;
+      this.frameMat.depthTest = false;
+      this.frameMat.depthWrite = false;
     }
     if (visible) {
       this.hoveredId = null;
