@@ -859,16 +859,14 @@ export class RacingGame {
         }
         this.vrMenu.setVisible(true);
       }
-      // Meta Quest VR GPU optimizations: Fixed Foveated Rendering + 0.62x framebuffer scale + low quality tier + no IBL/shadows
+      // Meta Quest VR balanced GPU profile: Fixed Foveated Rendering + 0.75x scale + keep IBL reflections + 380m far plane
       this.applyQualityTier('low');
-      this.scene.environment = null;
       this.renderer.xr.setFoveation(1.0);
-      this.renderer.xr.setFramebufferScaleFactor(0.62);
+      this.renderer.xr.setFramebufferScaleFactor(0.75);
       this.renderer.shadowMap.enabled = false;
       this.lightingRig.sun.castShadow = false;
-      for (const l of this.lightingRig.accentLights) l.intensity = 0;
       this.camera.near = 0.25;
-      this.camera.far = 260;
+      this.camera.far = 380;
       this.camera.updateProjectionMatrix();
 
       session.addEventListener('end', () => {
@@ -876,7 +874,6 @@ export class RacingGame {
         this.vrActive = false;
         this.vrMenu.setVisible(false);
         if (this.disposed) return;
-        this.scene.environment = this.envRenderTarget?.texture ?? null;
         this.applyQualityTier('high');
         this.renderer.shadowMap.enabled = true;
         this.lightingRig.sun.castShadow = true;
@@ -3670,7 +3667,7 @@ export class RacingGame {
       const center = effect.environment.worldToLocal(this.player.group.position.clone());
       const positions = effect.positions;
       const count = positions.length / 3;
-      const activeCount = this.qualityTier === 'low' ? Math.floor(count * 0.45) : count;
+      const activeCount = this.qualityTier === 'low' ? Math.floor(count * (this.vrActive ? 0.65 : 0.45)) : count;
       effect.points.geometry.setDrawRange(0, activeCount);
       for (let i = 0; i < activeCount; i += 1) {
         const offset = i * 3;
@@ -4935,13 +4932,14 @@ export class RacingGame {
     if (this.transitionActive && !this.gameOver && !this.finished) this.updateTransition();
     if (!this.vrActive) {
       this.updateSunShadow();
-      updatePooledAccentLights(
-        this.lightingRig,
-        [this.environment, this.outgoingEnvironment, this.incomingEnvironment],
-        this.player.group.position,
-        this.worldTime,
-      );
     }
+    updatePooledAccentLights(
+      this.lightingRig,
+      [this.environment, this.outgoingEnvironment, this.incomingEnvironment],
+      this.player.group.position,
+      this.worldTime,
+      this.vrActive ? 1 : 2,
+    );
     this.lightingRig.skyMaterial.uniforms.uTime.value = this.worldTime;
     this.updateTunnelDarkness(dt);
     this.updateAudio();

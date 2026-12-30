@@ -899,6 +899,7 @@ export function updatePooledAccentLights(
   environments: (THREE.Group | null)[],
   playerPos: THREE.Vector3,
   worldTime: number,
+  maxLights = 2,
 ) {
   let best0DistSq = Infinity;
   let best1DistSq = Infinity;
@@ -928,7 +929,7 @@ export function updatePooledAccentLights(
   const chosen = [best0, best1];
   for (let i = 0; i < rig.accentLights.length; i += 1) {
     const light = rig.accentLights[i];
-    const item = chosen[i];
+    const item = i < maxLights ? chosen[i] : null;
     if (!item) {
       light.intensity = 0;
       continue;
