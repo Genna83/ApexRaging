@@ -16,6 +16,7 @@ import {
   type RaceDifficulty,
   RacingGame,
   VirtualControl,
+  type VrMenuAction,
 } from './game';
 import { loadUserSettings } from './game/storage';
 import {
@@ -186,6 +187,19 @@ export default function App() {
   useEffect(() => {
     gameRef.current?.setAutoAccel(autoAccel);
   }, [autoAccel]);
+
+  const canAdvanceRace =
+    hud.gameMode === 'race' &&
+    (!championship.active || championship.currentIdx + 1 < championship.stages.length);
+
+  useEffect(() => {
+    gameRef.current?.setVrRaceConfig(
+      raceLaps,
+      raceDifficulty,
+      raceFormat === 'champ8' ? 'champ8' : 'single',
+      canAdvanceRace,
+    );
+  }, [raceLaps, raceDifficulty, raceFormat, canAdvanceRace]);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
@@ -597,6 +611,10 @@ export default function App() {
   };
 
   const startRaceRef = useRef<() => void>(() => {});
+  const startDailyRef = useRef<() => void>(() => {});
+  const nextStageRef = useRef<() => void>(() => {});
+  const restartRef = useRef<() => void>(() => {});
+  const openMenuRef = useRef<() => void>(() => {});
   const menuStateRef = useRef({
     started: false,
     paused: false,
@@ -643,6 +661,64 @@ export default function App() {
     });
     gameRef.current = game;
     game.setAutoAccel(autoAccel);
+    game.setVrMenuActionHandler((action: VrMenuAction) => {
+      switch (action.type) {
+        case 'setMode':
+          setSelectedMode(action.mode);
+          break;
+        case 'stepLevel':
+          setSelectedLevel((prev) => (prev + action.dir + LEVEL_NAMES.length) % LEVEL_NAMES.length);
+          break;
+        case 'stepCar':
+          setSelectedCar((prev) => (prev + action.dir + CAR_NAMES.length) % CAR_NAMES.length);
+          break;
+        case 'setColor':
+          setSelectedColor(
+            action.color === null ? null : `#${action.color.toString(16).padStart(6, '0')}`,
+          );
+          break;
+        case 'stepNumber':
+          setSelectedNumber((prev) => {
+            const cur = Math.max(1, Math.min(99, parseInt(prev, 10) || 7));
+            const next = ((cur - 1 + action.dir + 99) % 99) + 1;
+            return String(next).padStart(2, '0');
+          });
+          break;
+        case 'toggleAutoAccel':
+          setAutoAccel((prev) => !prev);
+          break;
+        case 'cycleLaps':
+          setRaceLaps((prev) => {
+            const choices = [2, 3, 5];
+            return choices[(choices.indexOf(prev) + 1) % choices.length];
+          });
+          break;
+        case 'cycleDifficulty':
+          setRaceDifficulty((prev) => {
+            const diffs: RaceDifficulty[] = ['easy', 'normal', 'pro'];
+            return diffs[(diffs.indexOf(prev) + 1) % diffs.length];
+          });
+          break;
+        case 'toggleFormat':
+          setRaceFormat((prev) => (prev === 'champ8' ? 'single' : 'champ8'));
+          break;
+        case 'startRace':
+          startRaceRef.current();
+          break;
+        case 'startDaily':
+          startDailyRef.current();
+          break;
+        case 'restart':
+          restartRef.current();
+          break;
+        case 'openMenu':
+          openMenuRef.current();
+          break;
+        case 'nextStage':
+          nextStageRef.current();
+          break;
+      }
+    });
     game.setOnNewBestGhost(({ levelIndex, carModelIndex, bestTimeMs, ghost }) => {
       const currentUser = userRef.current;
       if (currentUser && ghost.length >= 2) {
@@ -953,6 +1029,10 @@ export default function App() {
       raceDifficulty,
     });
   };
+  nextStageRef.current = () => {
+    if (championship.active) nextChampionshipStage();
+    else nextSingleRaceStage();
+  };
 
   const dailyChallenge = useMemo(() => getDailyChallenge(), []);
   const startDailyChallenge = () => {
@@ -972,6 +1052,7 @@ export default function App() {
       carNumber: raceNum,
     });
   };
+  startDailyRef.current = startDailyChallenge;
 
   const challengeOpponentGhost = async (entry: LeaderboardEntry) => {
     const levelIdx = Math.max(0, (LEVEL_NAMES as readonly string[]).indexOf(entry.biome_name));
@@ -1005,6 +1086,7 @@ export default function App() {
     setMenuPage('home');
     gameRef.current?.openMenu();
   }, []);
+  openMenuRef.current = openMenu;
 
   const togglePause = useCallback(() => {
     setMobileMenuOpen(false);
@@ -1019,6 +1101,7 @@ export default function App() {
     lastSavedRecordRef.current = '';
     gameRef.current?.restart();
   }, []);
+  restartRef.current = restart;
 
   const handleTouchControl = useCallback((control: VirtualControl, active: boolean) => {
     gameRef.current?.setVirtualControl(control, active);
@@ -1105,7 +1188,6 @@ export default function App() {
   }, []);
 
   const handleStartVR = useCallback(() => {
-    startRaceRef.current();
     void gameRef.current?.toggleVR();
   }, []);
 

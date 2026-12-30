@@ -131,6 +131,7 @@ import { updateExoticBiomeAnimations } from './exoticBiomes';
 import { updateMarsAnimations } from './marsBiome';
 import { buildBiomeWorld, buildTransitionZone } from './worldBuilder';
 import { updateWorldPropAnimations } from './worldProps';
+import { VrMenuAction, VrMenuState, VrMenuSystem, VrOverlayState } from './vrUi';
 
 const CIRCUIT_START_OFFSET_METERS = 12;
 const RACE_AI_COUNT = 7;
@@ -151,12 +152,19 @@ export class RacingGame {
   private camCeilingOffset = 0;
   private camAppliedOffset = new THREE.Vector3();
   private vrRig = new THREE.Group();
+  private vrMenu!: VrMenuSystem;
   private vrSupported = false;
   private vrActive = false;
   private vrSession: XRSession | null = null;
   private vrHeadOffset = new THREE.Vector3();
   private prevVrFirePressed = false;
   private prevVrRecenterPressed = false;
+  private prevVrPausePressed = false;
+  private vrRaceLaps = 3;
+  private vrRaceDifficulty: RaceDifficulty = 'normal';
+  private vrRaceFormat: 'single' | 'champ8' = 'single';
+  private vrCanAdvanceRace = false;
+  private onVrMenuAction: ((action: VrMenuAction) => void) | null = null;
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private controls: OrbitControls;
   private player!: RaceCar;
@@ -380,6 +388,7 @@ export class RacingGame {
     this.renderer.xr.enabled = true;
     this.renderer.xr.setReferenceSpaceType('local');
     this.scene.add(this.vrRig);
+    this.vrMenu = new VrMenuSystem(this.renderer, this.vrRig, (action) => this.handleVrMenuAction(action));
     this.renderer.domElement.className = 'game-canvas-element';
     mount.appendChild(this.renderer.domElement);
 
@@ -692,6 +701,129 @@ export class RacingGame {
     }
   }
 
+  setVrMenuActionHandler(cb: ((action: VrMenuAction) => void) | null) {
+    this.onVrMenuAction = cb;
+  }
+
+  setVrRaceConfig(
+    laps: number,
+    difficulty: RaceDifficulty,
+    format: 'single' | 'champ8',
+    canAdvanceRace = false,
+  ) {
+    this.vrRaceLaps = laps;
+    this.vrRaceDifficulty = difficulty;
+    this.vrRaceFormat = format;
+    this.vrCanAdvanceRace = canAdvanceRace;
+  }
+
+  private getVrMenuState(): VrMenuState {
+    return {
+      selectedMode: this.gameMode,
+      selectedLevel: this.levelIndex,
+      selectedCar: this.carModelIndex,
+      selectedColor: this.customCarColor,
+      selectedNumber: this.customCarNumber,
+      selectedMusic: this.audio.getMusicTrack(),
+      soundEnabled: this.audio.soundOn,
+      autoAccel: this.autoAccel,
+      raceLaps: this.vrRaceLaps,
+      raceDifficulty: this.vrRaceDifficulty,
+      raceFormat: this.vrRaceFormat,
+    };
+  }
+
+  private handleVrMenuAction(action: VrMenuAction) {
+    switch (action.type) {
+      case 'setMode':
+        this.setMenuPreview(this.carModelIndex, this.levelIndex, action.mode);
+        break;
+      case 'stepLevel': {
+        const nextLvl = (this.levelIndex + action.dir + LEVELS.length) % LEVELS.length;
+        this.setMenuPreview(this.carModelIndex, nextLvl, this.gameMode);
+        break;
+      }
+      case 'stepCar': {
+        const nextCar = (this.carModelIndex + action.dir + CAR_MODELS.length) % CAR_MODELS.length;
+        this.setMenuPreview(nextCar, this.levelIndex, this.gameMode);
+        break;
+      }
+      case 'setColor':
+        this.setPlayerCustomization(action.color, this.customCarNumber);
+        break;
+      case 'stepNumber': {
+        const nextNum = ((this.customCarNumber - 1 + action.dir + 99) % 99) + 1;
+        this.setPlayerCustomization(this.customCarColor, nextNum);
+        break;
+      }
+      case 'cycleMusic':
+        this.cycleMusicTrack();
+        break;
+      case 'toggleSound':
+        this.toggleSound();
+        break;
+      case 'toggleAutoAccel':
+        this.setAutoAccel(!this.autoAccel);
+        break;
+      case 'cycleLaps': {
+        const lapChoices = [2, 3, 5];
+        const idx = lapChoices.indexOf(this.vrRaceLaps);
+        this.vrRaceLaps = lapChoices[(idx + 1) % lapChoices.length];
+        break;
+      }
+      case 'cycleDifficulty': {
+        const diffs: RaceDifficulty[] = ['easy', 'normal', 'pro'];
+        const idx = diffs.indexOf(this.vrRaceDifficulty);
+        this.vrRaceDifficulty = diffs[(idx + 1) % diffs.length];
+        break;
+      }
+      case 'toggleFormat':
+        this.vrRaceFormat = this.vrRaceFormat === 'single' ? 'champ8' : 'single';
+        break;
+      case 'recenter':
+        this.recenterVR();
+        return;
+      case 'exitVR':
+        void this.toggleVR();
+        return;
+      case 'resume':
+        this.setPaused(false);
+        return;
+      case 'restart':
+        if (!this.onVrMenuAction) {
+          this.restart();
+          return;
+        }
+        break;
+      case 'openMenu':
+        if (!this.onVrMenuAction) {
+          this.openMenu();
+          return;
+        }
+        break;
+      case 'nextStage':
+        if (!this.onVrMenuAction) {
+          this.restart();
+          return;
+        }
+        break;
+      case 'startRace':
+      case 'startDaily':
+        if (!this.onVrMenuAction) {
+          this.startGame({
+            gameMode: action.type === 'startDaily' ? 'time_attack' : this.gameMode,
+            startLevel: this.levelIndex,
+            startCar: this.carModelIndex,
+            raceLaps: this.vrRaceLaps,
+            raceDifficulty: this.vrRaceDifficulty,
+          });
+          return;
+        }
+        break;
+    }
+    this.onVrMenuAction?.(action);
+  }
+
   public async toggleVR() {
     if (typeof navigator === 'undefined' || !('xr' in navigator) || !navigator.xr) return;
     this.audio.ensureAudio();
@@ -707,18 +839,24 @@ export class RacingGame {
       this.vrActive = true;
       this.paused = false;
       this.vrHeadOffset.set(0, 0, 0);
-      if (!this.started) {
-        this.startGame({ gameMode: this.gameMode, startLevel: this.levelIndex, startCar: this.carModelIndex });
-      }
-      this.setCameraMode('cockpit');
       this.controls.enabled = false;
       this.scene.remove(this.camera);
       this.camera.position.set(0, 0, 0);
       this.camera.rotation.set(0, 0, 0);
       this.vrRig.add(this.camera);
-      if (this.player) {
-        this.player.cockpit.visible = true;
-        this.player.exterior.visible = false;
+      if (this.started) {
+        this.setCameraMode('cockpit');
+        if (this.player) {
+          this.player.cockpit.visible = true;
+          this.player.exterior.visible = false;
+        }
+        this.vrMenu.setVisible(false);
+      } else {
+        if (this.player) {
+          this.player.cockpit.visible = false;
+          this.player.exterior.visible = true;
+        }
+        this.vrMenu.setVisible(true);
       }
       // Meta Quest VR GPU optimizations: Fixed Foveated Rendering + 0.78x framebuffer scale + disable heavy shadow pass
       this.renderer.xr.setFoveation(1.0);
@@ -732,6 +870,7 @@ export class RacingGame {
       session.addEventListener('end', () => {
         this.vrSession = null;
         this.vrActive = false;
+        this.vrMenu.setVisible(false);
         if (this.disposed) return;
         this.renderer.shadowMap.enabled = true;
         this.lightingRig.sun.castShadow = true;
@@ -741,7 +880,13 @@ export class RacingGame {
         this.vrRig.remove(this.camera);
         this.scene.add(this.camera);
         this.controls.enabled = this.mode === 'orbit' || (this.mode === 'chase' && !this.isCoarsePointer);
-        this.resetCamera(this.mode === 'cockpit' ? 'chase' : this.mode);
+        if (!this.started && this.player) {
+          this.player.cockpit.visible = false;
+          this.player.exterior.visible = true;
+          this.resetCamera('orbit');
+        } else {
+          this.resetCamera(this.mode === 'cockpit' ? 'chase' : this.mode);
+        }
         this.emitHud(true);
       });
       await this.renderer.xr.setSession(session);
@@ -749,6 +894,7 @@ export class RacingGame {
     } catch {
       this.vrSession = null;
       this.vrActive = false;
+      this.vrMenu.setVisible(false);
       this.emitHud(true);
     }
   }
@@ -854,7 +1000,15 @@ export class RacingGame {
     };
     this.player.speed = 0;
     this.aiCars.forEach((car) => { car.speed = 0; });
-    this.setCameraMode('orbit', false);
+    if (this.renderer.xr.isPresenting) {
+      this.vrMenu.setVisible(true);
+      if (this.player) {
+        this.player.cockpit.visible = false;
+        this.player.exterior.visible = true;
+      }
+    } else {
+      this.setCameraMode('orbit', false);
+    }
     this.emitHud(true);
   }
 
@@ -2349,7 +2503,16 @@ export class RacingGame {
     this.lastThrottleActive = false;
     this.lastUrgentSecond = 11;
     this.worldTime = 0;
-    this.resetCamera(this.mode === 'cockpit' ? 'chase' : this.mode);
+    if (this.renderer.xr.isPresenting) {
+      this.vrMenu.setVisible(false);
+      this.setCameraMode('cockpit', false);
+      if (this.player) {
+        this.player.cockpit.visible = true;
+        this.player.exterior.visible = false;
+      }
+    } else {
+      this.resetCamera(this.mode === 'cockpit' ? 'chase' : this.mode);
+    }
     this.clock.getDelta();
     this.emitHud(true);
     this.schedulePreload();
@@ -2365,6 +2528,7 @@ export class RacingGame {
     let boost = false;
     let firePressed = false;
     let recenterPressed = false;
+    let pausePressed = false;
 
     for (const source of session.inputSources) {
       const gp = source.gamepad;
@@ -2382,16 +2546,21 @@ export class RacingGame {
         const rawX = Math.abs(gp.axes[2] ?? 0) > Math.abs(gp.axes[0] ?? 0) ? (gp.axes[2] ?? 0) : (gp.axes[0] ?? 0);
         if (Math.abs(rawX) > 0.14) steer = -clamp(rawX, -1, 1);
         if (gp.buttons[1]?.pressed || gp.buttons[4]?.pressed) handbrake = true; // Left grip or X -> Handbrake
-        if (gp.buttons[5]?.pressed || gp.buttons[3]?.pressed) recenterPressed = true; // Y or Left stick click -> Recenter
+        if (gp.buttons[5]?.pressed) pausePressed = true; // Y -> Pause / Resume in VR
+        if (gp.buttons[3]?.pressed) recenterPressed = true; // Left stick click -> Recenter VR
       }
     }
 
-    if (firePressed && !this.prevVrFirePressed && this.started && !this.gameOver && !this.finished) {
+    if (pausePressed && !this.prevVrPausePressed && this.started && !this.gameOver && !this.finished) {
+      this.togglePause();
+    }
+    if (firePressed && !this.prevVrFirePressed && this.started && !this.paused && !this.gameOver && !this.finished) {
       this.fireMissile();
     }
     if (recenterPressed && !this.prevVrRecenterPressed) {
       this.recenterVR();
     }
+    this.prevVrPausePressed = pausePressed;
     this.prevVrFirePressed = firePressed;
     this.prevVrRecenterPressed = recenterPressed;
     return { throttle, brake, steer, handbrake, boost };
@@ -4024,6 +4193,34 @@ export class RacingGame {
     const shakeStrength = (this.cameraShake * this.cameraShake * 0.35 + ambientShake) * (this.mode === 'cockpit' ? 0.45 : 1);
 
     if (this.renderer.xr.isPresenting) {
+      if (!this.started) {
+        // VR Showroom Menu Mode: place viewer beside/in front of the preview car with the 3D menu panel.
+        if (this.player) {
+          this.player.cockpit.visible = false;
+          this.player.exterior.visible = true;
+          this.player.group.updateMatrixWorld(true);
+          const carPos = this.player.group.position;
+          const h = this.player.heading;
+          const fwdX = -Math.sin(h);
+          const fwdZ = -Math.cos(h);
+          const rightX = Math.cos(h);
+          const rightZ = -Math.sin(h);
+          const vrQuat = new THREE.Quaternion().setFromEuler(
+            new THREE.Euler(0, h + Math.PI - 0.24, 0, 'YXZ'),
+          );
+          this.vrRig.position
+            .set(
+              carPos.x + fwdX * 4.5 - rightX * 1.15,
+              carPos.y + 1.18,
+              carPos.z + fwdZ * 4.5 - rightZ * 1.15,
+            )
+            .add(this.vrHeadOffset.clone().applyQuaternion(vrQuat));
+          this.vrRig.quaternion.copy(vrQuat);
+          this.vrRig.updateMatrixWorld(true);
+          this.lightingRig.skyMesh.position.copy(this.vrRig.position);
+        }
+        return;
+      }
       // Always keep cockpit interior visible while in VR!
       if (this.player) {
         if (!this.player.cockpit.visible) this.player.cockpit.visible = true;
@@ -4600,6 +4797,12 @@ export class RacingGame {
         gameOverOrFinished: true,
       });
       this.audio.updateProximityAmbience({}, LEVELS[this.levelIndex].detail, this.mode === 'cockpit');
+      if (this.renderer.xr.isPresenting) {
+        this.readVRControllerInput();
+        this.updateCamera(dt);
+        this.updateVrUi();
+        this.lightingRig.skyMesh.position.copy(this.vrRig.position);
+      }
       this.renderFrame();
       return;
     }
@@ -4726,10 +4929,116 @@ export class RacingGame {
     this.updateTunnelDarkness(dt);
     this.updateAudio();
     if (this.started || this.renderer.xr.isPresenting) this.updateCamera(dt);
+    this.updateVrUi();
     this.lightingRig.skyMesh.position.copy(this.renderer.xr.isPresenting ? this.vrRig.position : this.camera.position);
     this.updateCockpitDashboard(dt);
     this.emitHud();
     this.renderFrame();
+  }
+
+  private getVrOverlayState(kind: 'pause' | 'finish'): VrOverlayState {
+    const effectiveRunMs = this.frozenRunTimeMs ?? Math.max(0, Math.round(this.simRunMs));
+    return {
+      kind,
+      gameMode: this.gameMode,
+      finished: this.finished,
+      gameOver: this.gameOver,
+      levelName: LEVELS[this.levelIndex].name,
+      carName: CAR_MODELS[this.carModelIndex].name,
+      position: this.gameMode === 'race' ? this.computeRacePosition() : 1,
+      totalRacers: this.gameMode === 'race' ? RACE_AI_COUNT + 1 : 1,
+      runTimeFormatted: this.formatTime(effectiveRunMs / 1000),
+      fastestLapTime: this.fastestLapMs !== null ? this.formatTime(this.fastestLapMs / 1000) : null,
+      fastestLapHolder: this.fastestLapHolder,
+      lapTimes: this.lapTimes,
+      raceStandings: this.gameMode === 'race' && this.finished ? this.raceStandingsCache : [],
+      isChampionship: this.isChampionship,
+      championshipStage: this.championshipStage,
+      championshipTotalStages: this.championshipTotalStages,
+      canAdvanceRace: this.vrCanAdvanceRace,
+      autoAccel: this.autoAccel,
+      soundEnabled: this.audio.soundOn,
+      selectedMusic: this.audio.getMusicTrack(),
+    };
+  }
+
+  private updateVrUi() {
+    if (!this.renderer.xr.isPresenting) {
+      this.vrMenu.setPanelMode('none');
+      this.vrMenu.updateVisor({
+        visible: false,
+        raceCountdown: 0,
+        showForkPrompt: false,
+        forkLeftName: '',
+        forkRightName: '',
+        sharpTurn: null,
+        notice: '',
+      });
+      return;
+    }
+
+    if (!this.started) {
+      this.vrMenu.setPanelMode('menu');
+      this.vrMenu.update(this.renderer, this.getVrMenuState());
+      this.vrMenu.updateVisor({
+        visible: false,
+        raceCountdown: 0,
+        showForkPrompt: false,
+        forkLeftName: '',
+        forkRightName: '',
+        sharpTurn: null,
+        notice: '',
+      });
+      return;
+    }
+
+    if (this.finished || this.gameOver) {
+      this.vrMenu.setPanelMode('finish');
+      this.vrMenu.updateOverlay(this.renderer, this.getVrOverlayState('finish'));
+      this.vrMenu.updateVisor({
+        visible: false,
+        raceCountdown: 0,
+        showForkPrompt: false,
+        forkLeftName: '',
+        forkRightName: '',
+        sharpTurn: null,
+        notice: '',
+      });
+      return;
+    }
+
+    if (this.paused) {
+      this.vrMenu.setPanelMode('pause');
+      this.vrMenu.updateOverlay(this.renderer, this.getVrOverlayState('pause'));
+      this.vrMenu.updateVisor({
+        visible: false,
+        raceCountdown: 0,
+        showForkPrompt: false,
+        forkLeftName: '',
+        forkRightName: '',
+        sharpTurn: null,
+        notice: '',
+      });
+      return;
+    }
+
+    this.vrMenu.setPanelMode('none');
+    const zPos = this.player.group.position.z;
+    const showForkPrompt =
+      this.started &&
+      !this.transitionActive &&
+      !this.isCircuitMode() &&
+      zPos > 0 &&
+      zPos < 145;
+    this.vrMenu.updateVisor({
+      visible: true,
+      raceCountdown: this.raceCountdown,
+      showForkPrompt,
+      forkLeftName: LEVELS[this.getNextLevelIndex('left')].name,
+      forkRightName: LEVELS[this.getNextLevelIndex('right')].name,
+      sharpTurn: this.computeSharpTurn(),
+      notice: this.notice,
+    });
   }
 
   private updateTunnelDarkness(dt: number) {
@@ -5115,6 +5424,7 @@ export class RacingGame {
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointercancel', this.onPointerUp);
+    this.vrMenu.dispose();
     this.audio.dispose();
     if (this.outgoingEnvironment) {
       this.disposeEnvironment(this.outgoingEnvironment);
