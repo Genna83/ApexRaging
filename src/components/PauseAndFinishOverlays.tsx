@@ -93,6 +93,138 @@ interface FinishOverlayProps {
   onOpenMenu: () => void;
 }
 
+const TROPHY_TIERS = {
+  1: {
+    key: 'gold',
+    title: "COPPA D'ORO",
+    subtitle: '1° Classificato · Campione del Torneo',
+    rim: '#ffe88a',
+    light: '#ffd24c',
+    mid: '#d4941a',
+    dark: '#7c4d05',
+    pedestal: '#2b1e08',
+  },
+  2: {
+    key: 'silver',
+    title: "COPPA D'ARGENTO",
+    subtitle: '2° Classificato · Podio Torneo',
+    rim: '#ffffff',
+    light: '#e4ecf4',
+    mid: '#9aa8b8',
+    dark: '#4d5966',
+    pedestal: '#1c242d',
+  },
+  3: {
+    key: 'bronze',
+    title: 'COPPA DI BRONZO',
+    subtitle: '3° Classificato · Podio Torneo',
+    rim: '#f6c391',
+    light: '#df9156',
+    mid: '#9e5324',
+    dark: '#54260c',
+    pedestal: '#24140a',
+  },
+} as const;
+
+function ChampionshipTrophy3D({
+  rank,
+  points,
+  totalStages,
+  topThree,
+}: {
+  rank: number;
+  points: number;
+  totalStages: number;
+  topThree: ChampionshipStanding[];
+}) {
+  const tier = rank >= 1 && rank <= 3 ? TROPHY_TIERS[rank as 1 | 2 | 3] : null;
+  const displayTier = tier ?? TROPHY_TIERS[1];
+
+  return (
+    <div className={`gp-trophy-showcase ${tier ? tier.key : 'none'}`}>
+      {tier ? (
+        <div className="gp-trophy-3d" aria-label={tier.title}>
+          <svg viewBox="0 0 140 150" className="gp-trophy-svg">
+            <defs>
+              <linearGradient id={`cupBody-${tier.key}`} x1="0" y1="0" x2="1" y2="0.8">
+                <stop offset="0%" stopColor={displayTier.dark} />
+                <stop offset="28%" stopColor={displayTier.light} />
+                <stop offset="50%" stopColor={displayTier.rim} />
+                <stop offset="76%" stopColor={displayTier.mid} />
+                <stop offset="100%" stopColor={displayTier.dark} />
+              </linearGradient>
+              <linearGradient id={`cupRim-${tier.key}`} x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor={displayTier.mid} />
+                <stop offset="50%" stopColor={displayTier.rim} />
+                <stop offset="100%" stopColor={displayTier.mid} />
+              </linearGradient>
+              <radialGradient id={`cupGlow-${tier.key}`} cx="50%" cy="45%" r="50%">
+                <stop offset="0%" stopColor={displayTier.rim} stopOpacity="0.45" />
+                <stop offset="100%" stopColor={displayTier.rim} stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <circle cx="70" cy="64" r="56" fill={`url(#cupGlow-${tier.key})`} />
+            {/* Handles */}
+            <path
+              d="M36 34 C14 34, 14 70, 38 74"
+              fill="none"
+              stroke={`url(#cupBody-${tier.key})`}
+              strokeWidth="7"
+              strokeLinecap="round"
+            />
+            <path
+              d="M104 34 C126 34, 126 70, 102 74"
+              fill="none"
+              stroke={`url(#cupBody-${tier.key})`}
+              strokeWidth="7"
+              strokeLinecap="round"
+            />
+            {/* Cup bowl */}
+            <path
+              d="M34 26 L106 26 L98 76 C95 92, 84 100, 70 100 C56 100, 45 92, 42 76 Z"
+              fill={`url(#cupBody-${tier.key})`}
+              stroke={displayTier.dark}
+              strokeWidth="1.5"
+            />
+            {/* Specular highlight */}
+            <path
+              d="M46 32 L54 32 L50 86 C46 80, 44 68, 46 32 Z"
+              fill="#ffffff"
+              opacity="0.32"
+            />
+            <ellipse cx="70" cy="26" rx="36" ry="6" fill={`url(#cupRim-${tier.key})`} stroke={displayTier.dark} strokeWidth="1.2" />
+            {/* Stem */}
+            <path d="M62 99 L78 99 L75 118 L65 118 Z" fill={`url(#cupBody-${tier.key})`} />
+            <ellipse cx="70" cy="118" rx="18" ry="4.5" fill={`url(#cupRim-${tier.key})`} />
+            {/* 3D Pedestal */}
+            <rect x="40" y="121" width="60" height="19" rx="3" fill={displayTier.pedestal} stroke={displayTier.mid} strokeWidth="1.4" />
+            <rect x="50" y="125" width="40" height="11" rx="2" fill={`url(#cupRim-${tier.key})`} />
+            <text x="70" y="133.5" textAnchor="middle" fontSize="8.5" fontWeight="900" fill={displayTier.dark}>
+              #{rank}
+            </text>
+          </svg>
+        </div>
+      ) : null}
+      <div className="gp-trophy-copy">
+        <span className="gp-trophy-tag">
+          {totalStages >= 8 ? 'CAMPIONATO 8 GARE' : 'COPPA 4 GARE'} · PREMIAZIONE FINALE
+        </span>
+        <strong>{tier ? tier.title : `CLASSIFICATO #${rank}`}</strong>
+        <small>
+          {tier ? `${tier.subtitle} · ${points} PT` : `Fuori dal podio (${points} PT) — Riprova per la coppa!`}
+        </small>
+        <div className="gp-podium-pills">
+          {topThree.map((entry, idx) => (
+            <span key={entry.name} className={`gp-podium-pill rank-${idx + 1} ${entry.isPlayer ? 'me' : ''}`}>
+              {idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉'} {entry.name} ({entry.points} PT)
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export const FinishOverlay = memo(function FinishOverlay({
   finished,
   gameMode,
@@ -157,6 +289,15 @@ export const FinishOverlay = memo(function FinishOverlay({
               )}
             </p>
 
+            {championship.active && championship.currentIdx + 1 >= championship.stages.length && (
+              <ChampionshipTrophy3D
+                rank={Math.max(1, championship.standings.findIndex((s) => s.isPlayer) + 1)}
+                points={championship.standings.find((s) => s.isPlayer)?.points ?? 0}
+                totalStages={championship.stages.length}
+                topThree={championship.standings.slice(0, 3)}
+              />
+            )}
+
             {championship.active && (
               <div className="gp-end-tabs">
                 <button
@@ -202,7 +343,15 @@ export const FinishOverlay = memo(function FinishOverlay({
               <div className="gp-standings-table">
                 {championship.standings.map((row, idx) => (
                   <div key={row.name} className={`gp-standing-row ${row.isPlayer ? 'me' : ''}`}>
-                    <span className="gp-pos">#{idx + 1}</span>
+                    <span className="gp-pos">
+                      {championship.currentIdx + 1 >= championship.stages.length && idx < 3
+                        ? idx === 0
+                          ? '🥇'
+                          : idx === 1
+                            ? '🥈'
+                            : '🥉'
+                        : `#${idx + 1}`}
+                    </span>
                     <strong className="gp-name">
                       {row.name}
                       {row.wins > 0 && <small className="gp-wins"> · {row.wins}V</small>}
@@ -227,8 +376,17 @@ export const FinishOverlay = memo(function FinishOverlay({
         <div className="end-actions">
           {gameMode === 'race' && championship.active && championship.currentIdx + 1 < championship.stages.length ? (
             <button className="restart-button" onClick={onNextStage}>
-              PROSSIMA GARA ({championship.currentIdx + 2}/{championship.stages.length}) →
+              PROSSIMA GARA ({championship.currentIdx + 2}/{championship.stages.length}) → {gamepadConnected && <kbd>A</kbd>}
             </button>
+          ) : gameMode === 'race' && !championship.active ? (
+            <>
+              <button className="restart-button" onClick={onNextStage}>
+                PROSSIMA PISTA → {gamepadConnected && <kbd>A</kbd>}
+              </button>
+              <button className="restart-button secondary" onClick={onRestart}>
+                RIPARTI {!gamepadConnected && <kbd>R</kbd>}
+              </button>
+            </>
           ) : (
             <button className="restart-button" onClick={onRestart}>
               RIPARTI <kbd>{gamepadConnected ? 'A' : 'R'}</kbd>

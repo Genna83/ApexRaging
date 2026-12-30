@@ -88,6 +88,7 @@ export interface LeaderboardEntry {
   completed: boolean;
   biome_name: string;
   car_name: string;
+  gp_points?: number;
   updated_at: string;
   display_name: string;
   avatar_url: string | null;
@@ -219,8 +220,9 @@ export async function saveRunRecord(params: {
   completed: boolean;
   biomeName: string;
   carName: string;
+  gpPoints?: number;
 }) {
-  const { user, runKey, gameMode, bestTimeMs, totalTimeMs, lapsCompleted, maxLevel, completed, biomeName, carName } =
+  const { user, runKey, gameMode, bestTimeMs, totalTimeMs, lapsCompleted, maxLevel, completed, biomeName, carName, gpPoints } =
     params;
   if (gameMode === 'race' && !completed) {
     return { saved: false, reason: 'incomplete_race' };
@@ -230,22 +232,25 @@ export async function saveRunRecord(params: {
 
   await ensureProfileExists(user);
 
-  const { error } = await supabase.from('race_records').upsert(
-    {
-      user_id: user.id,
-      run_key: runKey,
-      game_mode: gameMode,
-      best_time_ms: Math.round(bestTimeMs),
-      total_time_ms: Math.max(0, Math.round(totalTimeMs)),
-      laps_completed: Math.max(1, Math.round(lapsCompleted)),
-      max_level: Math.max(1, Math.round(maxLevel)),
-      completed,
-      biome_name: biomeName || 'BOSCO',
-      car_name: carName,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'user_id,run_key' },
-  );
+  const basePayload = {
+    user_id: user.id,
+    run_key: runKey,
+    game_mode: gameMode,
+    best_time_ms: Math.round(bestTimeMs),
+    total_time_ms: Math.max(0, Math.round(totalTimeMs)),
+    laps_completed: Math.max(1, Math.round(lapsCompleted)),
+    max_level: Math.max(1, Math.round(maxLevel)),
+    completed,
+    biome_name: biomeName || 'BOSCO',
+    car_name: carName,
+    updated_at: new Date().toISOString(),
+  };
+
+  const payload = typeof gpPoints === 'number' ? { ...basePayload, gp_points: Math.max(0, Math.round(gpPoints)) } : basePayload;
+  let { error } = await supabase.from('race_records').upsert(payload, { onConflict: 'user_id,run_key' });
+  if (error && typeof gpPoints === 'number' && error.message.includes('gp_points')) {
+    ({ error } = await supabase.from('race_records').upsert(basePayload, { onConflict: 'user_id,run_key' }));
+  }
 
   if (error) {
     console.warn('[Apex] saveRunRecord failed:', error.message);
@@ -312,41 +317,53 @@ export function pickNextRival(entries: LeaderboardEntry[], currentUserId?: strin
   return entries[entries.length - 1];
 }
 
+export type LeaderboardPeriod = 'all' | '30d';
+
 export interface LeaderboardFilterOptions {
   biomeName?: string | null;
   carName?: string | null;
+  period?: LeaderboardPeriod;
 }
 
 export async function fetchWorldTop20(
   gameMode: GameMode,
   options?: LeaderboardFilterOptions,
 ): Promise<LeaderboardEntry[]> {
+  const period: LeaderboardPeriod = options?.period ?? 'all';
   // Prefer single round-trip server-side deduplicated RPC when deployed
   try {
     const { data: rpcData, error: rpcError } = await supabase.rpc('get_world_top20', {
       p_game_mode: gameMode,
       p_biome_name: options?.biomeName ?? null,
       p_car_name: options?.carName && options.carName !== 'ALL' ? options.carName : null,
+      p_period: period,
     });
     if (!rpcError && Array.isArray(rpcData)) {
-      return rpcData as LeaderboardEntry[];
+      const rows = rpcData as LeaderboardEntry[];
+      if (gameMode === 'race') {
+        return rows.map((row) => ({ ...row, gp_points: row.gp_points ?? row.max_level ?? 0 }));
+      }
+      return rows;
     }
   } catch {
     // Fall back to direct table query if RPC is not yet provisioned
   }
 
-  if (gameMode === 'time_attack' || gameMode === 'race') {
+  const cutoffIso = period === '30d' ? new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString() : null;
+
+  if (gameMode === 'time_attack') {
     let query = supabase
       .from('race_records')
       .select('id, user_id, game_mode, best_time_ms, total_time_ms, laps_completed, max_level, completed, biome_name, car_name, updated_at')
       .eq('game_mode', gameMode)
       .gte('best_time_ms', MIN_PLAUSIBLE_TIME_MS)
-      .order(gameMode === 'race' ? 'total_time_ms' : 'best_time_ms', { ascending: true })
+      .order('best_time_ms', { ascending: true })
       .limit(120);
 
-    if (gameMode === 'race') {
-      query = query.eq('completed', true);
+    if (cutoffIso) {
+      query = query.gte('updated_at', cutoffIso);
     }
+
     if (options?.biomeName) {
       query = query.eq('biome_name', options.biomeName);
     }
@@ -400,9 +417,9 @@ export async function fetchWorldTop20(
   if (gameMode === 'evolution') {
     query = query
       .order('completed', { ascending: false })
-      .order('max_level', { ascending: false })
       .order('laps_completed', { ascending: false })
-      .order('best_time_ms', { ascending: true });
+      .order('max_level', { ascending: false })
+      .order('total_time_ms', { ascending: true });
   } else {
     query = query.order('best_time_ms', { ascending: true });
   }
@@ -417,33 +434,38 @@ export async function fetchMyTop5(
   gameMode: GameMode,
   options?: LeaderboardFilterOptions,
 ): Promise<LeaderboardEntry[]> {
+  const period: LeaderboardPeriod = options?.period ?? 'all';
+  const cutoffIso = period === '30d' ? new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString() : null;
   let query = supabase
     .from('race_records')
-    .select('id, user_id, game_mode, best_time_ms, total_time_ms, laps_completed, max_level, completed, biome_name, car_name, updated_at')
+    .select('id, user_id, game_mode, best_time_ms, total_time_ms, laps_completed, max_level, completed, biome_name, car_name, gp_points, updated_at')
     .eq('user_id', user.id)
     .eq('game_mode', gameMode)
     .gte('best_time_ms', MIN_PLAUSIBLE_TIME_MS);
 
-  if (gameMode === 'time_attack' || gameMode === 'race') {
-    if (gameMode === 'race') {
-      query = query.eq('completed', true);
-    }
+  if (cutoffIso) {
+    query = query.gte('updated_at', cutoffIso);
+  }
+
+  if (gameMode === 'time_attack') {
     if (options?.biomeName) {
       query = query.eq('biome_name', options.biomeName);
     }
     if (options?.carName && options.carName !== 'ALL') {
       query = query.eq('car_name', options.carName);
     }
+  } else if (gameMode === 'race') {
+    query = query.eq('completed', true);
   }
 
   if (gameMode === 'evolution') {
     query = query
       .order('completed', { ascending: false })
-      .order('max_level', { ascending: false })
       .order('laps_completed', { ascending: false })
-      .order('best_time_ms', { ascending: true });
+      .order('max_level', { ascending: false })
+      .order('total_time_ms', { ascending: true });
   } else if (gameMode === 'race') {
-    query = query.order('total_time_ms', { ascending: true });
+    query = query.order('gp_points', { ascending: false }).order('total_time_ms', { ascending: true });
   } else {
     query = query.order('best_time_ms', { ascending: true });
   }
@@ -457,6 +479,60 @@ export async function fetchMyTop5(
     display_name: fallbackName,
     avatar_url: avatar,
   }));
+}
+
+export function getLeaderboardDisplayTimeMs(
+  entry: Pick<LeaderboardEntry, 'game_mode' | 'best_time_ms' | 'total_time_ms'>,
+): number {
+  if (entry.game_mode === 'race' || entry.game_mode === 'evolution') {
+    return entry.total_time_ms > 0 ? entry.total_time_ms : entry.best_time_ms;
+  }
+  return entry.best_time_ms;
+}
+
+export function formatLeaderboardStatusLabel(
+  entry: Pick<LeaderboardEntry, 'game_mode' | 'completed' | 'biome_name' | 'laps_completed' | 'car_name' | 'max_level'>,
+  scope: 'world' | 'mine' = 'world',
+): string {
+  if (entry.game_mode === 'evolution') {
+    return entry.completed
+      ? '🏆 COMPLETATA · Tempo totale'
+      : `${entry.biome_name} · Giro ${entry.laps_completed}/6`;
+  }
+  if (entry.game_mode === 'race') {
+    if (scope === 'world') {
+      const racesLabel = entry.laps_completed === 1 ? '1 gara' : `${entry.laps_completed} gare`;
+      return `🏁 ${racesLabel} · ultima: ${entry.car_name}`;
+    }
+    return `🏁 ${entry.biome_name} · ${entry.car_name}`;
+  }
+  if (entry.game_mode === 'time_attack') {
+    return `⏱️ ${entry.biome_name} · ${entry.car_name}`;
+  }
+  return `LV ${entry.max_level} · ${entry.laps_completed} giri`;
+}
+
+export function getLeaderboardValueText(
+  entry: Pick<LeaderboardEntry, 'game_mode' | 'best_time_ms' | 'total_time_ms' | 'gp_points' | 'max_level'>,
+): string {
+  if (entry.game_mode === 'race') {
+    const pts = entry.gp_points ?? entry.max_level ?? 0;
+    return `${pts} PT`;
+  }
+  return formatRecordMs(getLeaderboardDisplayTimeMs(entry));
+}
+
+export function getLeaderboardModeSubtitle(mode: GameMode): string {
+  switch (mode) {
+    case 'evolution':
+      return 'Ordinata per chi è arrivato più lontano (giri · biomi) e minor tempo totale';
+    case 'time_attack':
+      return 'Miglior tempo sul giro per singola pista · sfida i Ghost';
+    case 'race':
+      return 'Somma dei punti ottenuti in tutti i Gran Premi completati';
+    default:
+      return '';
+  }
 }
 
 export function formatRecordMs(ms: number): string {

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { CircuitPreviewCard } from './components/CircuitPreviewCard';
 import { GameHud } from './components/GameHud';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { FinishOverlay, PauseOverlay } from './components/PauseAndFinishOverlays';
+import { type GameModeInfo, type MenuPage, StartMenu } from './components/StartMenu';
 import {
   AI_DRIVER_NAMES,
   CameraMode,
@@ -12,12 +12,12 @@ import {
   GameMode,
   HudState,
   LEVEL_NAMES,
-  MUSIC_TRACKS,
   MusicTrackId,
   type RaceDifficulty,
   RacingGame,
   VirtualControl,
 } from './game';
+import { loadUserSettings } from './game/storage';
 import {
   BADGE_DEFS,
   fetchMyTop5,
@@ -25,9 +25,9 @@ import {
   fetchProfilePreferences,
   fetchWorldTop20,
   getDailyChallenge,
-  getGoogleAvatarUrl,
   getGoogleDisplayName,
   type LeaderboardEntry,
+  type LeaderboardPeriod,
   saveGhostTrack,
   saveRunRecord,
   signInWithGoogle,
@@ -35,17 +35,6 @@ import {
   supabase,
   upsertProfilePreferences,
 } from './lib/supabase';
-
-const LIVERY_COLORS: { label: string; hex: string | null }[] = [
-  { label: 'Default', hex: null },
-  { label: 'Rosso Corsa', hex: '#e84a3c' },
-  { label: 'Arancio Neon', hex: '#ff5a36' },
-  { label: 'Giallo Oro', hex: '#f2c14e' },
-  { label: 'Verde Smeraldo', hex: '#2ecc71' },
-  { label: 'Blu Elettrico', hex: '#2878d0' },
-  { label: 'Viola Cyber', hex: '#8e44ad' },
-  { label: 'Nero Stealth', hex: '#1f262d' },
-];
 
 const parseTimeMs = (formatted: string | null | undefined): number | null => {
   if (!formatted) return null;
@@ -120,39 +109,36 @@ const modes: { id: CameraMode; label: string; hint: string }[] = [
   { id: 'cockpit', label: 'ABITACOLO', hint: 'Prima persona' },
 ];
 
-const gameModes: { id: GameMode; title: string; desc: string }[] = [
+const gameModes: GameModeInfo[] = [
   {
     id: 'evolution',
     title: 'SFIDA EVOLUZIONE',
+    shortTitle: 'SFIDA EVOLUZIONE',
+    tagline: '8 biomi · Evolvi fino alla Monoposto GP',
     desc: 'Corsa a tempo su 8 biomi · ogni giro completo (8 paesaggi) evolve l’auto fino alla Monoposto GP.',
   },
   {
     id: 'race',
-    title: 'GRAN PREMIO · 3 GIRI',
+    title: 'GRAN PREMIO',
+    shortTitle: 'GRAN PREMIO',
+    tagline: 'Griglia con 7 AI · Gara, Coppa o Campionato',
     desc: 'Partenza in griglia contro 7 avversari competitivi sui circuiti chiusi con podio finale.',
   },
   {
     id: 'time_attack',
     title: 'TIME ATTACK · GHOST',
+    shortTitle: 'TIME ATTACK',
+    tagline: 'Sfida il tuo miglior tempo e i Ghost mondiali',
     desc: 'Sfida il tuo miglior tempo o i Ghost mondiali su circuito chiuso con salvataggio record.',
   },
   {
     id: 'free',
     title: 'GUIDA LIBERA',
+    shortTitle: 'GUIDA LIBERA',
+    tagline: 'Nessun timer · Esplora ogni bioma e bivio',
     desc: 'Nessun timer · scegli auto e bioma di partenza ed esplora con i bivi ai gate.',
   },
 ];
-
-type MenuRow =
-  | 'mode'
-  | 'car'
-  | 'level'
-  | 'gpFormat'
-  | 'gpLaps'
-  | 'gpDiff'
-  | 'music'
-  | 'livery'
-  | 'start';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -172,6 +158,10 @@ export default function App() {
   const [raceLaps, setRaceLaps] = useState<number>(3);
   const [raceDifficulty, setRaceDifficulty] = useState<RaceDifficulty>('normal');
   const [raceFormat, setRaceFormat] = useState<'single' | 'cup4' | 'champ8'>('single');
+  const [cup4Stages, setCup4Stages] = useState<number[]>([0, 1, 2, 3]);
+  const [preferredCamera, setPreferredCamera] = useState<CameraMode>(
+    () => loadUserSettings().cameraMode ?? 'chase',
+  );
   const [championship, setChampionship] = useState<{
     active: boolean;
     stages: number[];
@@ -182,7 +172,7 @@ export default function App() {
   const championshipAppliedRef = useRef<string>('');
   const [unlockedBadges, setUnlockedBadges] = useState<string[]>([]);
   const [badgeToast, setBadgeToast] = useState<string>('');
-  const [menuRow, setMenuRow] = useState<MenuRow>('mode');
+  const [menuPage, setMenuPage] = useState<MenuPage>('home');
   const [showHelp, setShowHelp] = useState<boolean>(false);
   const [isTouchDevice] = useState<boolean>(() =>
     typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches,
@@ -198,6 +188,14 @@ export default function App() {
   }, [autoAccel]);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [guestDismissed, setGuestDismissed] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem('apex_guest_mode') === '1';
+    } catch {
+      return false;
+    }
+  });
   const userRef = useRef<User | null>(null);
   userRef.current = user;
   const [profileName, setProfileName] = useState<string>('');
@@ -205,6 +203,7 @@ export default function App() {
   const [authMsg, setAuthMsg] = useState<string>('');
   const [showLeaderboard, setShowLeaderboard] = useState<boolean>(false);
   const [leaderboardScope, setLeaderboardScope] = useState<'world' | 'mine'>('world');
+  const [leaderboardPeriod, setLeaderboardPeriod] = useState<LeaderboardPeriod>('all');
   const [leaderboardMode, setLeaderboardMode] = useState<GameMode>('evolution');
   const [leaderboardBiome, setLeaderboardBiome] = useState<string>(LEVEL_NAMES[0]);
   const [leaderboardCar, setLeaderboardCar] = useState<string>('ALL');
@@ -222,6 +221,7 @@ export default function App() {
     show: false,
     mode: 'evolution' as GameMode,
     scope: 'world' as 'world' | 'mine',
+    period: 'all' as LeaderboardPeriod,
     biome: LEVEL_NAMES[0] as string,
     car: 'ALL',
   });
@@ -229,6 +229,7 @@ export default function App() {
     show: showLeaderboard,
     mode: leaderboardMode,
     scope: leaderboardScope,
+    period: leaderboardPeriod,
     biome: leaderboardBiome,
     car: leaderboardCar,
   };
@@ -262,6 +263,7 @@ export default function App() {
     silent = false,
     biomeName: string = leaderboardViewRef.current.biome,
     carName: string = leaderboardViewRef.current.car,
+    period: LeaderboardPeriod = leaderboardViewRef.current.period,
   ) => {
     const reqId = ++leaderboardReqIdRef.current;
     if (!silent) {
@@ -276,7 +278,10 @@ export default function App() {
     }
     if (reqId !== leaderboardReqIdRef.current) return;
 
-    const filterOpts = mode === 'time_attack' || mode === 'race' ? { biomeName, carName } : undefined;
+    const filterOpts =
+      mode === 'time_attack'
+        ? { biomeName, carName, period }
+        : { period };
     const currentUser = userRef.current;
     let rows: LeaderboardEntry[] = [];
     if (scope === 'mine') {
@@ -337,10 +342,12 @@ export default function App() {
 
     supabase.auth.getSession().then(({ data }) => {
       handleSessionUser(data.session?.user ?? null);
+      if (active) setAuthReady(true);
     });
 
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
       handleSessionUser(session?.user ?? null);
+      if (active) setAuthReady(true);
     });
 
     return () => {
@@ -436,16 +443,22 @@ export default function App() {
     const totalMs = Math.max(hud.runTimeMs || 0, parseTimeMs(hud.time) ?? 0);
     const isEnd = hud.finished || hud.gameOver;
 
-    if (hud.gameMode === 'evolution') {
+    if (hud.gameMode === 'free') {
+      return;
+    } else if (hud.gameMode === 'evolution') {
       if (lapCandidates.length === 0 && !isEnd) return;
     } else if (hud.gameMode === 'race') {
-      if (hud.totalLaps !== 3 || !hud.finished) return;
+      if (!hud.finished) return;
     } else if (lapCandidates.length === 0) {
       return;
     }
 
     const bestMs = lapCandidates.length > 0 ? Math.min(...lapCandidates) : Math.max(1000, totalMs);
-    const sig = `${runKeyRef.current}:${hud.gameMode}:${bestMs}:${hud.lap}:${hud.level}:${hud.finished}:${hud.gameOver}`;
+    const gpPoints =
+      hud.gameMode === 'race'
+        ? (hud.raceStandings?.find((r) => r.isPlayer)?.points ?? 0)
+        : undefined;
+    const sig = `${runKeyRef.current}:${hud.gameMode}:${bestMs}:${hud.lap}:${hud.level}:${hud.finished}:${hud.gameOver}:${gpPoints ?? ''}`;
     if (lastSavedRecordRef.current === sig) return;
     lastSavedRecordRef.current = sig;
 
@@ -460,6 +473,7 @@ export default function App() {
       completed: hud.finished,
       biomeName: hud.levelName || 'BOSCO',
       carName: hud.carName,
+      gpPoints,
     });
     pendingSaveRef.current = savePromise;
 
@@ -486,6 +500,7 @@ export default function App() {
     hud.time,
     hud.runTimeMs,
     hud.totalLaps,
+    hud.raceStandings,
   ]);
 
   // Reset React championship state if the engine exited championship (e.g. Moon Mass-Driver warp)
@@ -508,7 +523,8 @@ export default function App() {
     const key = `${runKeyRef.current}:${championship.currentIdx}`;
     if (championshipAppliedRef.current === key) return;
     championshipAppliedRef.current = key;
-    setEndTab('race');
+    const isFinalStage = championship.currentIdx + 1 >= championship.stages.length;
+    setEndTab(isFinalStage ? 'championship' : 'race');
     setChampionship((prev) => {
       if (!prev.active) return prev;
       const byName = new Map(hud.raceStandings!.map((r) => [r.name, r]));
@@ -545,6 +561,15 @@ export default function App() {
     setAuthMsg('');
   };
 
+  const handleContinueAsGuest = useCallback(() => {
+    setGuestDismissed(true);
+    try {
+      window.sessionStorage.setItem('apex_guest_mode', '1');
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
   const handleSaveNickname = async () => {
     if (!user) return;
     const clean = profileName.trim() || getGoogleDisplayName(user);
@@ -557,12 +582,17 @@ export default function App() {
   };
 
   const openLeaderboard = (mode?: GameMode, scope: 'world' | 'mine' = leaderboardScope) => {
-    const targetMode = mode ?? selectedMode;
+    const rawMode = mode ?? selectedMode;
+    const targetMode: GameMode = rawMode === 'free' ? 'evolution' : rawMode;
     const defaultBiome = hud.started ? hud.levelName || LEVEL_NAMES[0] : LEVEL_NAMES[selectedLevel];
     setLeaderboardMode(targetMode);
     setLeaderboardScope(scope);
     setLeaderboardBiome(defaultBiome);
-    setShowLeaderboard(true);
+    if (hud.started) {
+      setShowLeaderboard(true);
+    } else {
+      setMenuPage('leaderboard');
+    }
     loadLeaderboard(targetMode, scope, false, defaultBiome, leaderboardCar);
   };
 
@@ -582,7 +612,8 @@ export default function App() {
     raceLaps,
     raceDifficulty,
     showLeaderboard,
-    menuRow,
+    menuPage,
+    canAdvanceRace: false,
   });
   menuStateRef.current = {
     started: hud.started,
@@ -599,16 +630,11 @@ export default function App() {
     raceLaps,
     raceDifficulty,
     showLeaderboard,
-    menuRow,
+    menuPage,
+    canAdvanceRace:
+      hud.gameMode === 'race' &&
+      (!championship.active || championship.currentIdx + 1 < championship.stages.length),
   };
-
-  useEffect(() => {
-    if (hud.started) return;
-    const el = document.querySelector(`[data-menu-row="${menuRow}"]`);
-    if (el instanceof HTMLElement) {
-      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    }
-  }, [menuRow, hud.started, selectedMode]);
 
   useEffect(() => {
     if (!mountRef.current) return;
@@ -653,13 +679,19 @@ export default function App() {
     }
   }, [hud.paused, hud.started]);
 
-  // Toggle controls help overlay with H, and close leaderboard with Escape.
+  // Toggle controls help overlay with H, and close modals / return to home menu with Escape.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.repeat) return;
-      if (event.code === 'Escape' && leaderboardViewRef.current.show) {
-        setShowLeaderboard(false);
-        return;
+      if (event.code === 'Escape') {
+        if (leaderboardViewRef.current.show) {
+          setShowLeaderboard(false);
+          return;
+        }
+        if (!menuStateRef.current.started && menuStateRef.current.menuPage !== 'home') {
+          setMenuPage('home');
+          return;
+        }
       }
       if (event.code === 'KeyH' && menuStateRef.current.started) {
         setShowHelp((prev) => !prev);
@@ -717,7 +749,11 @@ export default function App() {
 
       if (inEnd) {
         if (justPressed(0) || justPressed(9)) {
-          gameRef.current?.restart();
+          if (st.canAdvanceRace) {
+            handleNextStage();
+          } else {
+            gameRef.current?.restart();
+          }
         } else if (justPressed(1)) {
           gameRef.current?.openMenu();
         }
@@ -732,73 +768,33 @@ export default function App() {
         return;
       }
 
-      if (justPressed(4) || justPressed(5)) {
-        // LB / RB -> quick switch mode tab from anywhere
-        const dir = justPressed(5) ? 1 : -1;
-        const idx = gameModes.findIndex((m) => m.id === st.selectedMode);
-        const nextMode = gameModes[(idx + dir + gameModes.length) % gameModes.length].id;
-        setSelectedMode(nextMode);
-        setMenuRow('mode');
+      if (justPressed(1) && st.menuPage !== 'home') {
+        // B -> back to Home page
+        setMenuPage('home');
         prevButtons = pad.buttons.map((b) => !!b?.pressed);
         return;
       }
 
-      // Vertical row groups (spatial 2D navigation: Left/Right moves between side-by-side controls!)
-      const rows: MenuRow[] =
-        st.selectedMode === 'evolution'
-          ? ['mode', 'music', 'livery', 'start']
-          : st.selectedMode === 'race'
-            ? ['mode', 'car', 'gpFormat', 'gpLaps', 'music', 'livery', 'start']
-            : ['mode', 'car', 'music', 'livery', 'start'];
-
-      const rowGroupOf = (r: MenuRow): MenuRow => {
-        if (r === 'level') return 'car';
-        if (r === 'gpDiff') return 'gpLaps';
-        return r;
-      };
+      if (justPressed(4) || justPressed(5)) {
+        // LB / RB -> cycle mode
+        const dir = justPressed(5) ? 1 : -1;
+        const idx = gameModes.findIndex((m) => m.id === st.selectedMode);
+        const nextMode = gameModes[(idx + dir + gameModes.length) % gameModes.length].id;
+        setSelectedMode(nextMode);
+        if (st.menuPage === 'home') setMenuPage('mode');
+        prevButtons = pad.buttons.map((b) => !!b?.pressed);
+        return;
+      }
 
       const axisX = pad.axes[0] ?? 0;
-      const axisY = pad.axes[1] ?? 0;
-      const up = pressed(12) || axisY < -0.55;
-      const down = pressed(13) || axisY > 0.55;
       const left = pressed(14) || axisX < -0.55;
       const right = pressed(15) || axisX > 0.55;
-
-      if (now - lastNavTime > 175) {
-        if (up || down) {
-          const curGroup = rowGroupOf(st.menuRow);
-          const curIdx = rows.includes(curGroup) ? rows.indexOf(curGroup) : 0;
-          const nextIdx = (curIdx + (down ? 1 : -1) + rows.length) % rows.length;
-          let targetRow = rows[nextIdx];
-          if (targetRow === 'car' && st.menuRow === 'gpDiff') targetRow = 'level';
-          if (targetRow === 'gpLaps' && st.menuRow === 'level') targetRow = 'gpDiff';
-          setMenuRow(targetRow);
-          lastNavTime = now;
-        } else if (left || right) {
-          const dir = right ? 1 : -1;
-          if (st.menuRow === 'mode') {
-            const idx = gameModes.findIndex((m) => m.id === st.selectedMode);
-            setSelectedMode(gameModes[(idx + dir + gameModes.length) % gameModes.length].id);
-          } else if (st.menuRow === 'car' || st.menuRow === 'level') {
-            setMenuRow(st.menuRow === 'car' ? 'level' : 'car');
-          } else if (st.menuRow === 'gpLaps' || st.menuRow === 'gpDiff') {
-            setMenuRow(st.menuRow === 'gpLaps' ? 'gpDiff' : 'gpLaps');
-          } else if (st.menuRow === 'gpFormat') {
-            const formats: ('single' | 'cup4' | 'champ8')[] = ['single', 'cup4', 'champ8'];
-            const idx = formats.indexOf(st.raceFormat);
-            setRaceFormat(formats[(idx + dir + formats.length) % formats.length]);
-          } else if (st.menuRow === 'music') {
-            const idx = MUSIC_TRACKS.findIndex((t) => t.id === st.selectedMusic);
-            const nextTrack = MUSIC_TRACKS[(idx + dir + MUSIC_TRACKS.length) % MUSIC_TRACKS.length].id;
-            setSelectedMusic(nextTrack);
-            gameRef.current?.setMusicTrack(nextTrack);
-          } else if (st.menuRow === 'livery') {
-            const idx = LIVERY_COLORS.findIndex((c) => c.hex === st.selectedColor);
-            const cur = idx >= 0 ? idx : 0;
-            setSelectedColor(LIVERY_COLORS[(cur + dir + LIVERY_COLORS.length) % LIVERY_COLORS.length].hex);
-          }
-          lastNavTime = now;
+      if ((left || right) && now - lastNavTime > 175 && st.menuPage === 'mode') {
+        const dir = right ? 1 : -1;
+        if (st.selectedMode !== 'evolution') {
+          setSelectedLevel((st.selectedLevel + dir + LEVEL_NAMES.length) % LEVEL_NAMES.length);
         }
+        lastNavTime = now;
       }
 
       if (justPressed(3)) {
@@ -806,26 +802,10 @@ export default function App() {
         gameRef.current?.cycleMusicTrack();
       }
       if (justPressed(0)) {
-        // A -> cycle value on focused control, or start race when on Start / Mode
-        if (st.menuRow === 'car') {
-          setSelectedCar((st.selectedCar + 1) % CAR_NAMES.length);
-        } else if (st.menuRow === 'level') {
-          setSelectedLevel((st.selectedLevel + 1) % LEVEL_NAMES.length);
-        } else if (st.menuRow === 'gpFormat') {
-          const formats: ('single' | 'cup4' | 'champ8')[] = ['single', 'cup4', 'champ8'];
-          setRaceFormat(formats[(formats.indexOf(st.raceFormat) + 1) % formats.length]);
-        } else if (st.menuRow === 'gpLaps') {
-          const lapsList = [3, 5, 10];
-          setRaceLaps(lapsList[(lapsList.indexOf(st.raceLaps) + 1) % lapsList.length]);
-        } else if (st.menuRow === 'gpDiff') {
-          const diffs: RaceDifficulty[] = ['easy', 'normal', 'pro'];
-          setRaceDifficulty(diffs[(diffs.indexOf(st.raceDifficulty) + 1) % diffs.length]);
-        } else if (st.menuRow === 'music') {
-          gameRef.current?.cycleMusicTrack();
-        } else if (st.menuRow === 'livery') {
-          const idx = LIVERY_COLORS.findIndex((c) => c.hex === st.selectedColor);
-          setSelectedColor(LIVERY_COLORS[((idx >= 0 ? idx : 0) + 1) % LIVERY_COLORS.length].hex);
-        } else {
+        // A -> enter selected mode on Home, or launch race on Mode page
+        if (st.menuPage === 'home') {
+          setMenuPage('mode');
+        } else if (st.menuPage === 'mode') {
           startRaceRef.current();
         }
       }
@@ -879,8 +859,10 @@ export default function App() {
     const raceNum = Math.max(1, Math.min(99, parseInt(selectedNumber, 10) || 7));
     gameRef.current?.setOpponentGhost(null);
     if (selectedMode === 'race' && raceFormat !== 'single') {
-      const stageCount = raceFormat === 'cup4' ? 4 : LEVEL_NAMES.length;
-      const stages = Array.from({ length: stageCount }, (_, idx) => (selectedLevel + idx) % LEVEL_NAMES.length);
+      const stages =
+        raceFormat === 'cup4'
+          ? cup4Stages.slice(0, 4)
+          : Array.from({ length: LEVEL_NAMES.length }, (_, idx) => idx);
       const initialStandings: ChampionshipStanding[] = ['TU', ...AI_DRIVER_NAMES].map((name) => ({
         name,
         isPlayer: name === 'TU',
@@ -949,6 +931,29 @@ export default function App() {
     });
   };
 
+  const nextSingleRaceStage = () => {
+    const nextLevel = (selectedLevel + 1) % LEVEL_NAMES.length;
+    const colorNum = selectedColor ? parseInt(selectedColor.replace('#', ''), 16) : null;
+    const raceNum = Math.max(1, Math.min(99, parseInt(selectedNumber, 10) || 7));
+    runKeyRef.current =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    lastSavedRecordRef.current = '';
+    setEndTab('race');
+    setSelectedLevel(nextLevel);
+    gameRef.current?.startGame({
+      gameMode: 'race',
+      startLevel: nextLevel,
+      startCar: selectedCar,
+      musicTrack: selectedMusic,
+      carColor: Number.isFinite(colorNum) ? colorNum : null,
+      carNumber: raceNum,
+      raceLaps,
+      raceDifficulty,
+    });
+  };
+
   const dailyChallenge = useMemo(() => getDailyChallenge(), []);
   const startDailyChallenge = () => {
     const colorNum = selectedColor ? parseInt(selectedColor.replace('#', ''), 16) : null;
@@ -997,6 +1002,7 @@ export default function App() {
 
   const openMenu = useCallback(() => {
     setMobileMenuOpen(false);
+    setMenuPage('home');
     gameRef.current?.openMenu();
   }, []);
 
@@ -1031,10 +1037,17 @@ export default function App() {
     void loadLeaderboard(leaderboardViewRef.current.mode, scope);
   }, [loadLeaderboard]);
 
-  const handleLeaderboardModeChange = useCallback((mode: GameMode) => {
-    setLeaderboardMode(mode);
+  const handleLeaderboardPeriodChange = useCallback((period: LeaderboardPeriod) => {
+    setLeaderboardPeriod(period);
     const v = leaderboardViewRef.current;
-    void loadLeaderboard(mode, v.scope, false, v.biome, v.car);
+    void loadLeaderboard(v.mode, v.scope, false, v.biome, v.car, period);
+  }, [loadLeaderboard]);
+
+  const handleLeaderboardModeChange = useCallback((mode: GameMode) => {
+    const safeMode: GameMode = mode === 'free' ? 'evolution' : mode;
+    setLeaderboardMode(safeMode);
+    const v = leaderboardViewRef.current;
+    void loadLeaderboard(safeMode, v.scope, false, v.biome, v.car);
   }, [loadLeaderboard]);
 
   const handleLeaderboardBiomeChange = useCallback((nextBiome: string) => {
@@ -1063,8 +1076,41 @@ export default function App() {
 
   const nextChampionshipStageRef = useRef(nextChampionshipStage);
   nextChampionshipStageRef.current = nextChampionshipStage;
+  const nextSingleRaceStageRef = useRef(nextSingleRaceStage);
+  nextSingleRaceStageRef.current = nextSingleRaceStage;
   const handleNextStage = useCallback(() => {
-    nextChampionshipStageRef.current();
+    if (championship.active) {
+      nextChampionshipStageRef.current();
+    } else {
+      nextSingleRaceStageRef.current();
+    }
+  }, [championship.active]);
+
+  const handlePreferredCameraChange = useCallback((mode: CameraMode) => {
+    setPreferredCamera(mode);
+    gameRef.current?.setPreferredCameraMode(mode);
+  }, []);
+
+  const handleCup4StageChange = useCallback((slotIndex: number, levelIndex: number) => {
+    setCup4Stages((prev) => {
+      const next = [...prev];
+      next[slotIndex] = levelIndex;
+      return next;
+    });
+  }, []);
+
+  const handleSelectModePage = useCallback((mode: GameMode) => {
+    setSelectedMode(mode);
+    setMenuPage('mode');
+  }, []);
+
+  const handleStartVR = useCallback(() => {
+    startRaceRef.current();
+    void gameRef.current?.toggleVR();
+  }, []);
+
+  const handleOpenLeaderboardPage = useCallback((mode?: GameMode) => {
+    openLeaderboardRef.current(mode);
   }, []);
 
   return (
@@ -1073,341 +1119,70 @@ export default function App() {
       <div className="vignette" />
 
       {!hud.started && (
-        <div className="start-overlay" role="dialog" aria-modal="true">
-          <section className="start-card panel">
-            <div className="start-brand">
-              <div className="brand-mark">A</div>
-              <div className="brand-copy">
-                <strong>APEX</strong>
-                <span>RACING</span>
-              </div>
-              {hud.gamepadConnected && (
-                <span className="gamepad-pill">CONTROLLER CONNESSO</span>
-              )}
-            </div>
-            <p className="start-subtitle">
-              Dalla Utilitaria alla Monoposto GP attraverso 8 biomi terrestri e spaziali.
-            </p>
-
-            <div className="auth-bar">
-              {user ? (
-                <div className="auth-user">
-                  {getGoogleAvatarUrl(user) && (
-                    <img
-                      src={getGoogleAvatarUrl(user)!}
-                      alt={profileName}
-                      className="auth-avatar"
-                      referrerPolicy="no-referrer"
-                    />
-                  )}
-                  <div className="auth-fields">
-                    <span className="auth-tag">ACCOUNT GOOGLE · SINCRONIZZATO</span>
-                    <div className="auth-name-row">
-                      <input
-                        type="text"
-                        value={profileName}
-                        maxLength={24}
-                        onChange={(e) => setProfileName(e.target.value)}
-                        aria-label="Nome pilota"
-                      />
-                      <button
-                        type="button"
-                        className="mode-button"
-                        onClick={handleSaveNickname}
-                        disabled={authBusy}
-                      >
-                        SALVA
-                      </button>
-                      <button
-                        type="button"
-                        className="mode-button menu-btn"
-                        onClick={handleSignOut}
-                        disabled={authBusy}
-                      >
-                        ESCI
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="auth-guest">
-                  <div className="auth-guest-copy">
-                    <strong>REGISTRAZIONE PILOTA</strong>
-                    <span>Accedi con Google per salvare preferenze e tempi in classifica</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="google-btn"
-                    onClick={handleGoogleSignIn}
-                    disabled={authBusy}
-                  >
-                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                      <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.9-5.4 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z" />
-                    </svg>
-                    <span>{authBusy ? 'CONNESSIONE...' : 'ACCEDI CON GOOGLE'}</span>
-                  </button>
-                </div>
-              )}
-              <div className="auth-right-actions">
-                <div className="badges-strip" title="Medaglie sbloccate">
-                  {BADGE_DEFS.map((b) => {
-                    const unlocked = unlockedBadges.includes(b.id);
-                    return (
-                      <span
-                        key={b.id}
-                        className={`badge-chip ${unlocked ? 'unlocked' : ''}`}
-                        title={`${b.title}: ${b.desc}`}
-                      >
-                        {b.icon}
-                      </span>
-                    );
-                  })}
-                </div>
-                <button
-                  type="button"
-                  className="leaderboard-open-btn"
-                  onClick={() => openLeaderboard(selectedMode)}
-                >
-                  🏆 TOP 20 RECORD
-                </button>
-              </div>
-              {authMsg && <small className="auth-msg">{authMsg}</small>}
-            </div>
-
-            <div className={`mode-tabs ${menuRow === 'mode' ? 'pad-focus' : ''}`} data-menu-row="mode" role="tablist" aria-label="Modalità di gioco">
-              {gameModes.map((gm) => (
-                <button
-                  key={gm.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selectedMode === gm.id}
-                  className={`mode-tab ${selectedMode === gm.id ? 'selected' : ''}`}
-                  onClick={() => {
-                    setSelectedMode(gm.id);
-                    setMenuRow('mode');
-                  }}
-                >
-                  <strong>{gm.title}</strong>
-                </button>
-              ))}
-            </div>
-
-            <div className="mode-tab-page" role="tabpanel">
-              <div className="mode-tab-banner">
-                <span>{gameModes.find((m) => m.id === selectedMode)?.desc}</span>
-              </div>
-
-              {selectedMode === 'evolution' && (
-                <div className="evo-page-box">
-                  <div className="evo-tier-pill">6 VEICOLI PROGRESSIVI · 8 BIOMI · PORTALI A BIVIO</div>
-                  <p>
-                    Parti con l’Utilitaria e supera ogni portale prima dello scadere del tempo per evolvere fino alla Monoposto GP scegliendo il percorso a ogni bivio.
-                  </p>
-                </div>
-              )}
-
-              {selectedMode === 'time_attack' && (
-                <button type="button" className="daily-challenge-btn daily-inline" onClick={startDailyChallenge}>
-                  <div>
-                    <span>🔥 SFIDA DEL GIORNO · {dailyChallenge.dateLabel}</span>
-                    <small>Preset Time Attack: {dailyChallenge.tag}</small>
-                  </div>
-                  <strong>GIOCA ORA →</strong>
-                </button>
-              )}
-
-              {(selectedMode === 'race' || selectedMode === 'time_attack') && (
-                <CircuitPreviewCard levelIndex={selectedLevel} />
-              )}
-
-              {selectedMode !== 'evolution' && (
-                <div className="start-pickers">
-                  <label className={`picker-field ${menuRow === 'car' ? 'pad-focus' : ''}`} data-menu-row="car">
-                    <span>VEICOLO</span>
-                    <select
-                      value={selectedCar}
-                      onChange={(e) => setSelectedCar(Number(e.target.value))}
-                    >
-                      {CAR_NAMES.map((name, idx) => (
-                        <option key={name} value={idx}>
-                          {name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className={`picker-field ${menuRow === 'level' ? 'pad-focus' : ''}`} data-menu-row="level">
-                    <span>
-                      {selectedMode === 'free'
-                        ? 'BIOMA DI PARTENZA'
-                        : selectedMode === 'race' && raceFormat !== 'single'
-                          ? 'TAPPA 1'
-                          : 'CIRCUITO'}
-                    </span>
-                    <select
-                      value={selectedLevel}
-                      onChange={(e) => setSelectedLevel(Number(e.target.value))}
-                    >
-                      {LEVEL_NAMES.map((name, idx) => (
-                        <option key={name} value={idx}>
-                          {idx + 1}. {name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-              )}
-
-              {selectedMode === 'race' && (
-                <div className="gp-options panel">
-                  <div className={`gp-option-group ${menuRow === 'gpFormat' ? 'pad-focus' : ''}`} data-menu-row="gpFormat">
-                    <span>FORMATO</span>
-                    <div className="music-pills">
-                      <button
-                        type="button"
-                        className={`music-pill ${raceFormat === 'single' ? 'selected' : ''}`}
-                        onClick={() => { setRaceFormat('single'); setMenuRow('gpFormat'); }}
-                      >
-                        GARA SINGOLA
-                      </button>
-                      <button
-                        type="button"
-                        className={`music-pill ${raceFormat === 'cup4' ? 'selected' : ''}`}
-                        onClick={() => { setRaceFormat('cup4'); setMenuRow('gpFormat'); }}
-                      >
-                        🏆 COPPA 4 GARE
-                      </button>
-                      <button
-                        type="button"
-                        className={`music-pill ${raceFormat === 'champ8' ? 'selected' : ''}`}
-                        onClick={() => { setRaceFormat('champ8'); setMenuRow('gpFormat'); }}
-                      >
-                        👑 CAMPIONATO 8
-                      </button>
-                    </div>
-                  </div>
-                  <div className="gp-option-row">
-                    <div className={`gp-option-group ${menuRow === 'gpLaps' ? 'pad-focus' : ''}`} data-menu-row="gpLaps">
-                      <span>GIRI</span>
-                      <div className="music-pills">
-                        {[3, 5, 10].map((laps) => (
-                          <button
-                            key={laps}
-                            type="button"
-                            className={`music-pill ${raceLaps === laps ? 'selected' : ''}`}
-                            onClick={() => { setRaceLaps(laps); setMenuRow('gpLaps'); }}
-                          >
-                            {laps}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className={`gp-option-group ${menuRow === 'gpDiff' ? 'pad-focus' : ''}`} data-menu-row="gpDiff">
-                      <span>DIFFICOLTÀ AI</span>
-                      <div className="music-pills">
-                        {([
-                          { id: 'easy', label: 'FACILE' },
-                          { id: 'normal', label: 'PRO' },
-                          { id: 'pro', label: 'LEGGENDA' },
-                        ] as const).map((d) => (
-                          <button
-                            key={d.id}
-                            type="button"
-                            className={`music-pill ${raceDifficulty === d.id ? 'selected' : ''}`}
-                            onClick={() => { setRaceDifficulty(d.id); setMenuRow('gpDiff'); }}
-                          >
-                            {d.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className={`music-picker ${menuRow === 'music' ? 'pad-focus' : ''}`} data-menu-row="music">
-              <div className="music-picker-head">
-                <span>COLONNA SONORA</span>
-                <small>{MUSIC_TRACKS.find((t) => t.id === selectedMusic)?.desc}</small>
-              </div>
-              <div className="music-pills">
-                {MUSIC_TRACKS.map((track) => (
-                  <button
-                    key={track.id}
-                    type="button"
-                    className={`music-pill ${selectedMusic === track.id ? 'selected' : ''}`}
-                    onClick={() => {
-                      chooseMusic(track.id);
-                      setMenuRow('music');
-                    }}
-                  >
-                    {track.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className={`custom-livery-bar ${menuRow === 'livery' ? 'pad-focus' : ''}`} data-menu-row="livery">
-              <div className="livery-swatches">
-                <span>LIVREA</span>
-                {LIVERY_COLORS.map((c) => (
-                  <button
-                    key={c.label}
-                    type="button"
-                    title={c.label}
-                    className={`swatch-btn ${selectedColor === c.hex ? 'selected' : ''}`}
-                    style={{
-                      background: c.hex ?? 'linear-gradient(135deg, #e84a3c 50%, #2878d0 50%)',
-                    }}
-                    onClick={() => setSelectedColor(c.hex)}
-                  />
-                ))}
-              </div>
-              <label className="number-picker">
-                <span>N°</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={99}
-                  value={selectedNumber}
-                  onChange={(e) => setSelectedNumber(e.target.value.slice(0, 2))}
-                />
-              </label>
-            </div>
-
-            <div className="start-actions" data-menu-row="start">
-              <button
-                type="button"
-                className={`restart-button start-go ${menuRow === 'start' ? 'pad-focus' : ''}`}
-                onClick={startRace}
-              >
-                INIZIA GARA
-              </button>
-              {hud.vrSupported && (
-                <button
-                  type="button"
-                  className="mode-button"
-                  onClick={() => {
-                    startRace();
-                    void gameRef.current?.toggleVR();
-                  }}
-                >
-                  ENTRA IN VR (QUEST)
-                </button>
-              )}
-              {installPrompt && (
-                <button type="button" className="mode-button" onClick={handleInstallApp}>
-                  INSTALLA APP
-                </button>
-              )}
-              <small>
-                {hud.gamepadConnected
-                  ? 'Controller: LB/RB tab · D-Pad/Stick sposta · A cambia/conferma · Start avvia'
-                  : 'Tastiera · Gamepad (navigazione + camera) · Touch supportati'}
-              </small>
-            </div>
-          </section>
-        </div>
+        <StartMenu
+          menuPage={menuPage}
+          gameModes={gameModes}
+          selectedMode={selectedMode}
+          selectedLevel={selectedLevel}
+          selectedCar={selectedCar}
+          selectedMusic={selectedMusic}
+          selectedColor={selectedColor}
+          selectedNumber={selectedNumber}
+          preferredCamera={preferredCamera}
+          raceLaps={raceLaps}
+          raceDifficulty={raceDifficulty}
+          raceFormat={raceFormat}
+          cup4Stages={cup4Stages}
+          autoAccel={autoAccel}
+          soundEnabled={hud.sound}
+          gamepadConnected={hud.gamepadConnected}
+          vrSupported={hud.vrSupported}
+          installAvailable={!!installPrompt}
+          user={user}
+          showAuthGate={authReady && !user && !guestDismissed}
+          profileName={profileName}
+          authBusy={authBusy}
+          authMsg={authMsg}
+          unlockedBadges={unlockedBadges}
+          dailyChallenge={dailyChallenge}
+          leaderboardScope={leaderboardScope}
+          leaderboardPeriod={leaderboardPeriod}
+          leaderboardMode={leaderboardMode}
+          leaderboardBiome={leaderboardBiome}
+          leaderboardCar={leaderboardCar}
+          leaderboard={leaderboard}
+          leaderboardLoading={leaderboardLoading}
+          onPageChange={setMenuPage}
+          onSelectModePage={handleSelectModePage}
+          onSelectLevel={setSelectedLevel}
+          onSelectCar={setSelectedCar}
+          onSelectMusic={chooseMusic}
+          onSelectColor={setSelectedColor}
+          onSelectNumber={setSelectedNumber}
+          onPreferredCameraChange={handlePreferredCameraChange}
+          onRaceLapsChange={setRaceLaps}
+          onRaceDifficultyChange={setRaceDifficulty}
+          onRaceFormatChange={setRaceFormat}
+          onCup4StageChange={handleCup4StageChange}
+          onToggleAutoAccel={toggleAutoAccel}
+          onToggleSound={toggleSound}
+          onProfileNameChange={setProfileName}
+          onSaveNickname={handleSaveNickname}
+          onGoogleSignIn={handleGoogleSignIn}
+          onContinueAsGuest={handleContinueAsGuest}
+          onSignOut={handleSignOut}
+          onInstallApp={handleInstallApp}
+          onStartRace={startRace}
+          onStartVR={handleStartVR}
+          onStartDailyChallenge={startDailyChallenge}
+          onOpenLeaderboardPage={handleOpenLeaderboardPage}
+          onLeaderboardScopeChange={handleLeaderboardScopeChange}
+          onLeaderboardPeriodChange={handleLeaderboardPeriodChange}
+          onLeaderboardModeChange={handleLeaderboardModeChange}
+          onLeaderboardBiomeChange={handleLeaderboardBiomeChange}
+          onLeaderboardCarChange={handleLeaderboardCarChange}
+          onChallengeGhost={handleChallengeGhost}
+        />
       )}
 
       {hud.started && (
@@ -1481,6 +1256,7 @@ export default function App() {
           user={user}
           gameModes={gameModes}
           leaderboardScope={leaderboardScope}
+          leaderboardPeriod={leaderboardPeriod}
           leaderboardMode={leaderboardMode}
           leaderboardBiome={leaderboardBiome}
           leaderboardCar={leaderboardCar}
@@ -1488,6 +1264,7 @@ export default function App() {
           leaderboardLoading={leaderboardLoading}
           onClose={closeLeaderboard}
           onScopeChange={handleLeaderboardScopeChange}
+          onPeriodChange={handleLeaderboardPeriodChange}
           onModeChange={handleLeaderboardModeChange}
           onBiomeChange={handleLeaderboardBiomeChange}
           onCarChange={handleLeaderboardCarChange}

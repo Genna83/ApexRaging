@@ -339,11 +339,6 @@ export const GameHud = memo(function GameHud({
             <small className="start-boost-hint">TIENI GAS (W / ↑) PER PARTENZA RAZZO!</small>
           </div>
         )}
-        {hud.sharpTurn && !hud.showForkPrompt && hud.raceCountdown === 0 && (
-          <div className={`sharp-turn-pill ${hud.sharpTurn}`} role="status">
-            {hud.sharpTurn === 'left' ? '◀ CURVA STRETTA' : 'CURVA STRETTA ▶'}
-          </div>
-        )}
         {biomeToastVisible && !hud.showForkPrompt && hud.raceCountdown === 0 && (
           <div className="level-banner panel" role="status">
             <span>

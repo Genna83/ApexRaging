@@ -989,17 +989,17 @@ export class RacingGame {
     environment: THREE.Group,
   ) {
     const theme = LEVELS[levelIndex];
-    const hazardCount = Math.max(16, Math.round(circuit.totalLength / 76));
+    const hazardCount = Math.max(12, Math.round(circuit.totalLength / 115));
     for (let i = 0; i < hazardCount; i += 1) {
       const s = 32 + (i / hazardCount) * (circuit.totalLength - 55);
       const lane = ((i % 3) - 1) * 3.4;
       let type: RoadHazardType;
       if (theme.detail === 'moon' || theme.detail === 'mars') {
-        type = i % 5 === 4 ? 'oil' : 'ramp';
+        type = 'ramp';
       } else if (theme.detail === 'ice') {
-        type = i % 5 === 4 ? 'oil' : 'ice';
+        type = i % 4 === 2 ? 'ramp' : 'ice';
       } else {
-        type = i % 5 === 4 ? 'oil' : i % 3 === 0 ? 'ramp' : 'puddle';
+        type = i % 9 === 6 ? 'oil' : i % 3 === 0 ? 'ramp' : 'puddle';
       }
       const group = makeRoadHazard(type);
       const pt = circuitPointAt(circuit, s, lane);
@@ -1058,7 +1058,9 @@ export class RacingGame {
   }
 
   private getActiveAiCount() {
-    return this.gameMode === 'race' ? RACE_AI_COUNT : AI_CAR_COUNT;
+    if (this.gameMode === 'race') return RACE_AI_COUNT;
+    if (this.gameMode === 'time_attack') return 0;
+    return AI_CAR_COUNT;
   }
 
   private createAiCar(index: number) {
@@ -1230,13 +1232,13 @@ export class RacingGame {
       const lane = laneChoices[Math.floor(rand() * laneChoices.length)];
       let type: RoadHazardType;
       if (theme.detail === 'moon' || theme.detail === 'mars') {
-        type = i % 4 === 3 ? 'oil' : 'ramp';
+        type = 'ramp';
       } else if (theme.detail === 'ice') {
-        type = i % 4 === 3 ? 'oil' : 'ice';
+        type = i % 4 === 2 ? 'ramp' : 'ice';
       } else if (theme.detail === 'desert' || theme.detail === 'mountain') {
-        type = i % 5 === 4 ? 'oil' : i % 3 === 0 ? 'ramp' : 'puddle';
+        type = i % 9 === 7 ? 'oil' : i % 3 === 0 ? 'ramp' : 'puddle';
       } else {
-        type = i % 5 === 4 ? 'oil' : 'puddle';
+        type = i % 9 === 7 ? 'oil' : 'puddle';
       }
       const inFork = z < FORK_ENTRY_Z;
       // Keep gate portals (z = 0) and split nose (z = 60) clear of hazards.
@@ -1455,6 +1457,14 @@ export class RacingGame {
     const modes: CameraMode[] = ['chase', 'orbit', 'cockpit'];
     const next = modes[(modes.indexOf(this.mode) + 1) % modes.length];
     this.setCameraMode(next);
+  }
+
+  setPreferredCameraMode(mode: CameraMode) {
+    this.preferredCameraMode = mode;
+    saveUserSettings({ cameraMode: mode });
+    if (this.started) {
+      this.setCameraMode(mode, true);
+    }
   }
 
   setCameraMode(mode: CameraMode, persist = true) {
@@ -1914,7 +1924,6 @@ export class RacingGame {
       this.clearPreloadedTransition();
       this.levelIndex = (this.levelIndex + 1) % LEVELS.length;
       setActiveRoadLevelIndex(this.levelIndex);
-      const nextTheme = LEVELS[this.levelIndex];
       this.disposeEnvironment(this.environment);
       this.environment = new THREE.Group();
       this.createWorld(this.levelIndex, this.environment);
@@ -1954,8 +1963,6 @@ export class RacingGame {
       this.raceStandingsCache = [];
       this.refreshAiCars(true);
       this.resetCamera(this.mode === 'cockpit' ? 'chase' : this.mode);
-      this.notice = `PAESAGGIO · ${nextTheme.name}`;
-      this.noticeTimer = 2;
       if (this.isCircuitMode()) {
         this.lap = this.gameMode === 'race' ? 0 : 1;
         this.lapTimes = [];
@@ -1995,9 +2002,6 @@ export class RacingGame {
       const reward = this.gateReward + bonus;
       this.timeRemaining += reward;
       this.notice = bonus > 0 ? `+${reward} SEC · BIVIO DESTRO!` : `+${reward} SEC`;
-      this.noticeTimer = 2;
-    } else {
-      this.notice = `PAESAGGIO · ${toTheme.name}`;
       this.noticeTimer = 2;
     }
     this.audio.playGateSound();
@@ -2601,10 +2605,6 @@ export class RacingGame {
         }
       }
     }
-    if (inSlipstream && !this.slipstreamActive && this.noticeTimer <= 0) {
-      this.notice = 'SCIA ATTIVA · +14% VELOCITÀ';
-      this.noticeTimer = 1.2;
-    }
     this.slipstreamActive = inSlipstream;
 
     // Ability: Boost / ERS management for Cabrio, Sportiva, and Formula 1.
@@ -2991,16 +2991,8 @@ export class RacingGame {
       const len = this.activeCircuit.totalLength;
       if (proj.s >= len * 0.3 && proj.s < len * 0.65 && (this.playerSectorMask & 1) === 0) {
         this.playerSectorMask |= 1;
-        if ((this.gameMode === 'race' || this.gameMode === 'time_attack') && this.lap >= 1 && this.noticeTimer <= 0) {
-          this.notice = `SETTORE 1 · ${this.formatTime(this.simLapMs / 1000)}`;
-          this.noticeTimer = 1.4;
-        }
       } else if (proj.s >= len * 0.65 && (this.playerSectorMask & 1) !== 0 && (this.playerSectorMask & 2) === 0) {
         this.playerSectorMask |= 2;
-        if ((this.gameMode === 'race' || this.gameMode === 'time_attack') && this.lap >= 1 && this.noticeTimer <= 0) {
-          this.notice = `SETTORE 2 · ${this.formatTime(this.simLapMs / 1000)}`;
-          this.noticeTimer = 1.4;
-        }
       }
       if (this.prevCircuitS > len * 0.72 && proj.s < len * 0.28) {
         if (this.gameMode === 'race' && this.lap === 0) {
@@ -3665,8 +3657,6 @@ export class RacingGame {
           car.spinDirection = Math.random() > 0.5 ? 1 : -1;
           car.hazardCooldown = 2;
           this.collisionTimer = 0.65;
-          this.notice = isAgilityCar ? 'PETROLIO · RECUPERO RAPIDO!' : 'PETROLIO · TESTACODA!';
-          this.noticeTimer = 1.8;
           this.audio.playCollisionSound();
           this.spawnCollisionParticles(car.group.position.clone());
           this.resetCombo();
@@ -3677,11 +3667,6 @@ export class RacingGame {
     if (inPuddle && !this.puddleContact && !inOil) {
       this.cameraShake = Math.min(1, this.cameraShake + (isSuvCar ? 0.04 : 0.1));
       this.audio.playSplashSound();
-      this.notice = isSuvCar ? '4×4 SUV · POZZA IGNORATA' : 'POZZA D’ACQUA · VELOCITÀ RIDOTTA';
-      this.noticeTimer = 1.2;
-    } else if (inIce && !this.iceContact && !inOil) {
-      this.notice = 'LASTRA DI GHIACCIO · BASSO GRIP';
-      this.noticeTimer = 1.1;
     }
     this.puddleContact = inPuddle;
     this.iceContact = inIce;
@@ -4895,8 +4880,6 @@ export class RacingGame {
       this.ghostPowerTimer = Math.max(0, this.ghostPowerTimer - dt);
       if (this.ghostPowerTimer <= 0) {
         this.setPlayerGhostVisual(false);
-        this.notice = '👻 SCUDO FANTASMA TERMINATO';
-        this.noticeTimer = 1.0;
       }
     }
     for (let i = 0; i < this.aiCars.length; i += 1) {
@@ -5090,7 +5073,7 @@ export class RacingGame {
           this.notice =
             bonus > 0
               ? `💥 VARCO ×${this.getComboMultiplier()} · +${bonus.toFixed(1)}s!`
-              : '💥 VARCO APERTO! (In Combo: +tempo)';
+              : '💥 VARCO APERTO!';
           this.noticeTimer = 1.5;
           this.triggerImpactFeedback('turbo', 0.22, 3.8, 0.5, 0.28);
         }

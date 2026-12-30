@@ -288,8 +288,15 @@ export function buildEnvironmentColliders(
 
     // Never allow any stray/tilted ground collider to intrude onto the drivable road surface!
     if (isOnRoad) {
-      const minHalf = Math.min(aabbHx, aabbHz);
-      if (isOnRoad(cx, cz, 0.25) || isOnRoad(cx, cz, Math.min(minHalf * 0.9, 3.2))) return;
+      if (
+        isOnRoad(cx, cz, 0.25) ||
+        isOnRoad(cx - aabbHx * 0.85, cz, 0.15) ||
+        isOnRoad(cx + aabbHx * 0.85, cz, 0.15) ||
+        isOnRoad(cx, cz - aabbHz * 0.85, 0.15) ||
+        isOnRoad(cx, cz + aabbHz * 0.85, 0.15)
+      ) {
+        return;
+      }
     }
 
     const e = localMat.elements;

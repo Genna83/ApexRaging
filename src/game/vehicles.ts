@@ -649,7 +649,6 @@ export function createLowDetailCar(color: number, modelIndex: number): RaceCar {
 }
 
 export function createDetailedCar(color: number, ai = false, raceNumber = 7, modelIndex = 0): RaceCar {
-  if (ai) return createLowDetailCar(color, modelIndex);
   const group = new THREE.Group();
   const exterior = new THREE.Group();
   const cockpit = new THREE.Group();
@@ -806,7 +805,7 @@ export function createDetailedCar(color: number, ai = false, raceNumber = 7, mod
       inner.position.set(x, bodyY - 0.2, length / 2 + 0.09);
       exterior.add(inner);
     }
-    if (!ai && !isCabrio) addDetailedLivery(exterior, color, raceNumber, width, roofY, bodyY + 0.25, width / 2, cabinLength);
+    if (!isCabrio) addDetailedLivery(exterior, color, raceNumber, width, roofY, bodyY + 0.25, width / 2, cabinLength);
   }
 
   for (const x of [-wheelX, wheelX]) {

@@ -1,7 +1,15 @@
 import { memo } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { CAR_NAMES, GameMode, LEVEL_NAMES } from '../game/types';
-import { formatRecordMs, type LeaderboardEntry, pickNextRival } from '../lib/supabase';
+import {
+  formatLeaderboardStatusLabel,
+  formatRecordMs,
+  getLeaderboardModeSubtitle,
+  getLeaderboardValueText,
+  type LeaderboardEntry,
+  type LeaderboardPeriod,
+  pickNextRival,
+} from '../lib/supabase';
 
 interface GameModeTab {
   id: GameMode;
@@ -12,6 +20,7 @@ interface LeaderboardModalProps {
   user: User | null;
   gameModes: GameModeTab[];
   leaderboardScope: 'world' | 'mine';
+  leaderboardPeriod: LeaderboardPeriod;
   leaderboardMode: GameMode;
   leaderboardBiome: string;
   leaderboardCar: string;
@@ -19,6 +28,7 @@ interface LeaderboardModalProps {
   leaderboardLoading: boolean;
   onClose: () => void;
   onScopeChange: (scope: 'world' | 'mine') => void;
+  onPeriodChange: (period: LeaderboardPeriod) => void;
   onModeChange: (mode: GameMode) => void;
   onBiomeChange: (biome: string) => void;
   onCarChange: (car: string) => void;
@@ -29,6 +39,7 @@ export const LeaderboardModal = memo(function LeaderboardModal({
   user,
   gameModes,
   leaderboardScope,
+  leaderboardPeriod,
   leaderboardMode,
   leaderboardBiome,
   leaderboardCar,
@@ -36,6 +47,7 @@ export const LeaderboardModal = memo(function LeaderboardModal({
   leaderboardLoading,
   onClose,
   onScopeChange,
+  onPeriodChange,
   onModeChange,
   onBiomeChange,
   onCarChange,
@@ -87,19 +99,40 @@ export const LeaderboardModal = memo(function LeaderboardModal({
         </div>
 
         <div className="leaderboard-tabs">
-          {gameModes.map((gm) => (
-            <button
-              key={gm.id}
-              type="button"
-              className={`music-pill ${leaderboardMode === gm.id ? 'selected' : ''}`}
-              onClick={() => onModeChange(gm.id)}
-            >
-              {gm.title}
-            </button>
-          ))}
+          <button
+            type="button"
+            className={`music-pill ${leaderboardPeriod === 'all' ? 'selected' : ''}`}
+            onClick={() => onPeriodChange('all')}
+          >
+            🕒 TUTTI I TEMPI
+          </button>
+          <button
+            type="button"
+            className={`music-pill ${leaderboardPeriod === '30d' ? 'selected' : ''}`}
+            onClick={() => onPeriodChange('30d')}
+          >
+            📅 ULTIMI 30 GIORNI
+          </button>
         </div>
 
-        {(leaderboardMode === 'time_attack' || leaderboardMode === 'race') && (
+        <div className="leaderboard-tabs">
+          {gameModes
+            .filter((gm) => gm.id !== 'free')
+            .map((gm) => (
+              <button
+                key={gm.id}
+                type="button"
+                className={`music-pill ${leaderboardMode === gm.id ? 'selected' : ''}`}
+                onClick={() => onModeChange(gm.id)}
+              >
+                {gm.id === 'race' ? 'GRAN PREMI' : gm.title}
+              </button>
+            ))}
+        </div>
+
+        <p className="leaderboard-mode-hint">{getLeaderboardModeSubtitle(leaderboardMode)}</p>
+
+        {leaderboardMode === 'time_attack' && (
           <div className="leaderboard-filters">
             <label className="lb-filter-field">
               <span>PISTA</span>
@@ -154,15 +187,8 @@ export const LeaderboardModal = memo(function LeaderboardModal({
               const isMe = user?.id === entry.user_id;
               const rank = index + 1;
               const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
-              const statusLabel =
-                entry.game_mode === 'evolution'
-                  ? entry.completed
-                    ? '🏆 COMPLETATA'
-                    : `${entry.biome_name} · Giro ${entry.laps_completed}/6`
-                  : entry.game_mode === 'race'
-                    ? `🏁 ${entry.biome_name} · ${entry.car_name}`
-                    : `LV ${entry.max_level} · ${entry.laps_completed} giri`;
-              const displayMs = entry.game_mode === 'race' ? entry.total_time_ms : entry.best_time_ms;
+              const statusLabel = formatLeaderboardStatusLabel(entry, leaderboardScope);
+              const valueText = getLeaderboardValueText(entry);
               return (
                 <div key={entry.id} className={`leaderboard-row ${isMe ? 'me' : ''} ${rank <= 3 ? `top-${rank}` : ''}`}>
                   <span className="lb-rank">{medal}</span>
@@ -180,7 +206,7 @@ export const LeaderboardModal = memo(function LeaderboardModal({
                       <small>{statusLabel}</small>
                     </div>
                   </div>
-                  <strong className="lb-time">{formatRecordMs(displayMs)}</strong>
+                  <strong className="lb-time">{valueText}</strong>
                   {!isMe && entry.game_mode === 'time_attack' && (
                     <button
                       type="button"

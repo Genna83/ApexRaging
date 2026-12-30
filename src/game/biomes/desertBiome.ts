@@ -67,9 +67,10 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
     { ...roadSidePoint(615, 1, 18), r: 12 },
     { ...roadSidePoint(35, 1, 22), r: 22 },
   ];
+  const isCircuit = !!getActiveRoadCircuit();
   for (let i = 0; i < mesaCount; i += 1) {
     const side = i % 2 === 0 ? 1 : -1;
-    const z = -220 + (i / mesaCount) * 940 + (random() - 0.5) * 30;
+    const z = (isCircuit ? -455 : -220) + (i / mesaCount) * (isCircuit ? 1175 : 940) + (random() - 0.5) * 30;
     const pt = pickClearRoadSidePoint(z, side, 72, 92, random, desertZones, 22);
     const by = groundedMinY(pt.x, pt.z, 18) - 4;
     const rx = 0.85 + random() * 1.45;
@@ -91,7 +92,7 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
   const pyrCaps = new THREE.InstancedMesh(new THREE.ConeGeometry(2.6, 3.25, 4), goldCapMat, pyrCount);
   for (let i = 0; i < pyrCount; i += 1) {
     const side = i % 2 ? 1 : -1;
-    const z = -195 + (i / pyrCount) * 910;
+    const z = (isCircuit ? -445 : -195) + (i / pyrCount) * (isCircuit ? 1160 : 910);
     const pt = pickClearRoadSidePoint(z, side, 44, 58, random, desertZones, 20);
     const s = 0.9 + random() * 1.45;
     const yaw = Math.PI / 4 + (random() - 0.5) * 0.35;
@@ -108,10 +109,11 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
   target.add(pyramids, pyrCaps);
 
   // --- 180 Desert Sandstone Boulders, Hoodoos & Dry Scrub Bushes ---
-  const boulders = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1.7, 0), naturalRockMat, 110);
-  for (let i = 0; i < 110; i += 1) {
+  const boulderCount = isCircuit ? 160 : 110;
+  const boulders = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1.7, 0), naturalRockMat, boulderCount);
+  for (let i = 0; i < boulderCount; i += 1) {
     const side = random() > 0.5 ? 1 : -1;
-    const z = -225 + random() * 960;
+    const z = (isCircuit ? -468 : -225) + random() * (isCircuit ? 1205 : 960);
     const pt = pickClearRoadSidePoint(z, side, 9, 78, random, desertZones, 2);
     const s = 0.55 + random() * 1.45;
     pos.set(pt.x, terrainHeight(pt.x, pt.z) + 0.35 * s, pt.z);
@@ -131,10 +133,11 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
     roughnessMap: scrubFoliagePbr.roughnessMap,
     roughness: 0.92,
   });
-  const scrubs = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.85, 0), scrubMat, 120);
-  for (let i = 0; i < 120; i += 1) {
+  const scrubCount = isCircuit ? 165 : 120;
+  const scrubs = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.85, 0), scrubMat, scrubCount);
+  for (let i = 0; i < scrubCount; i += 1) {
     const side = random() > 0.5 ? 1 : -1;
-    const z = -220 + random() * 950;
+    const z = (isCircuit ? -468 : -220) + random() * (isCircuit ? 1200 : 950);
     const pt = roadSidePoint(z, side, 8 + random() * 52);
     const s = 0.55 + random() * 0.95;
     pos.set(pt.x, terrainHeight(pt.x, pt.z) + 0.3 * s, pt.z);
@@ -183,19 +186,22 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
     for (let s = 0; s <= segments; s += 1) {
       const t = s / segments;
       const ang = t * Math.PI;
-      const ax = Math.cos(ang) * 18.5;
-      const ay = Math.sin(ang) * 13.8 + 1.2;
+      const ax = Math.cos(ang) * 20.2;
+      const ay = Math.sin(ang) * 14.2 + 1.2;
       const block = new THREE.Mesh(archBlockGeom, archMatWarm);
       const scaleW = 1.25 - Math.sin(ang) * 0.25 + (random() - 0.5) * 0.22;
       block.position.set(ax, ay, (random() - 0.5) * 1.4);
       block.scale.set(scaleW, 1.05 + random() * 0.35, 1.15 + random() * 0.35);
       block.rotation.set(random() * 0.6, random() * 0.8, ang - Math.PI / 2);
+      if (s >= 2 && s <= segments - 2) {
+        block.userData.noCollision = true;
+      }
       archGroup.add(block);
     }
     for (const side of [-1, 1]) {
       for (let tier = 0; tier < 3; tier += 1) {
         const baseRock = new THREE.Mesh(archBlockGeom, archMatWarm);
-        baseRock.position.set(side * (18.8 + tier * 1.1), -2.5 + tier * 2.2, (random() - 0.5) * 2);
+        baseRock.position.set(side * (20.5 + tier * 1.1), -2.5 + tier * 2.2, (random() - 0.5) * 2);
         baseRock.scale.set(1.8 - tier * 0.2, 1.5, 1.7 - tier * 0.2);
         baseRock.rotation.set(0.2 * tier, random() * 1.2, 0.1 * side);
         archGroup.add(baseRock);
@@ -234,13 +240,13 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
     r66.add(sign);
     target.add(r66);
 
-    // Route 66 Retro 1950s Desert Gas Station & Diner (z = 304, right, facing the road directly!)
-    const gasPt = roadSidePoint(304, 1, 10.2);
-    const gasRoadAim = roadPoint(304);
-    const gasY = Math.max(roadElevation(304), groundedMinY(gasPt.x, gasPt.z, 7)) - 0.15;
+    // Route 66 Retro 1950s Desert Gas Station & Diner (z = 290, right, clear of the z=310 archway!)
+    const gasPt = roadSidePoint(290, 1, 10.6);
+    const gasRoadAim = roadPoint(290);
+    const gasY = Math.max(roadElevation(290), groundedMinY(gasPt.x, gasPt.z, 7)) - 0.18;
     const gas = new THREE.Group();
     gas.position.set(gasPt.x, gasY, gasPt.z);
-    // Front of gas station (pumps & canopy opening) is local +Z => aim directly at roadPoint(304)
+    // Front of gas station (pumps & canopy opening) is local +Z => aim directly at roadPoint(290)
     gas.rotation.y = Math.atan2(gasRoadAim.x - gasPt.x, gasRoadAim.z - gasPt.z);
 
     const concretePbr = getPbrMaterialSet('concrete', 3, 2);
@@ -315,8 +321,8 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
     });
 
     // Concrete forecourt apron + yellow/black raised pump island
-    const apron = new THREE.Mesh(new THREE.BoxGeometry(16.5, 1.5, 12.0), concreteMat);
-    apron.position.set(0, -0.35, 0.5);
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(16.5, 2.0, 12.0), concreteMat);
+    apron.position.set(0, -0.6, 0.5);
     gas.add(apron);
     addBox(gas, [7.6, 0.26, 2.0], [0, 0.5, 3.2], 0xd9a834, { roughness: 0.65 });
 
@@ -973,13 +979,13 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
       map: desertRockPbr.roughnessMap,
       roughness: 0.88,
     });
-    const cCount = 200;
+    const cCount = isCircuit ? 280 : 200;
     const saguaroGeom = buildCurvedSaguaroGeometry();
     const cactiMesh = new THREE.InstancedMesh(saguaroGeom, cactusMat, cCount);
     const cactusTint = new THREE.Color();
     for (let i = 0; i < cCount; i += 1) {
       const side = random() > 0.5 ? 1 : -1;
-      const z = -230 + random() * 970;
+      const z = (isCircuit ? -470 : -230) + random() * (isCircuit ? 1210 : 970);
       const pt = pickClearRoadSidePoint(z, side, 10, 84, random, desertZones, 2);
       const by = terrainHeight(pt.x, pt.z) - 0.3;
       const hs = 0.72 + random() * 0.68;
@@ -1373,13 +1379,31 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
 
   // --- Rusted Desert Camper / Wreck (z = 295, left) & Canyon Entrance Flaming Braziers ---
   {
-    const cPt = roadSidePoint(295, -1, 13);
+    const cPt = roadSidePoint(295, -1, 13.5);
     const camper = new THREE.Group();
-    camper.position.set(cPt.x, terrainHeight(cPt.x, cPt.z), cPt.z);
-    camper.rotation.set(0.08, roadHeading(295) + 0.45, -0.12);
-    addBox(camper, [5.4, 2.1, 2.4], [0, 1.3, 0], 0xc97b53, { roughness: 0.78 });
-    addBox(camper, [5.5, 0.35, 2.45], [0, 2.45, 0], 0xf0ead6, { roughness: 0.65 });
-    addBox(camper, [3.2, 0.8, 2.46], [0.4, 1.65, 0], 0x2a333d, { roughness: 0.3 });
+    camper.position.set(cPt.x, terrainHeight(cPt.x, cPt.z) - 0.15, cPt.z);
+    camper.rotation.set(0.04, roadHeading(295) + 0.45, -0.06);
+    // Camper main van body + cream roof + front cab nose & trim
+    addBox(camper, [4.6, 1.75, 2.3], [-0.3, 1.25, 0], 0xc97b53, { roughness: 0.78 });
+    addBox(camper, [4.75, 0.28, 2.36], [-0.3, 2.24, 0], 0xf0ead6, { roughness: 0.65 });
+    addBox(camper, [4.68, 0.34, 2.34], [-0.3, 0.72, 0], 0x3b8a8c, { roughness: 0.68 });
+    addBox(camper, [1.35, 1.15, 2.2], [2.45, 0.95, 0], 0xc97b53, { roughness: 0.78 });
+    // Windshield, side windows, roof rack & chrome bumpers
+    addBox(camper, [0.16, 0.75, 1.95], [1.98, 1.7, 0], 0x2a333d, { roughness: 0.25, metalness: 0.3 });
+    addBox(camper, [3.0, 0.68, 2.34], [-0.35, 1.62, 0], 0x2a333d, { roughness: 0.25, metalness: 0.3 });
+    addBox(camper, [2.6, 0.18, 1.65], [-0.5, 2.48, 0], 0x5c534a, { metalness: 0.55, roughness: 0.6 });
+    addBox(camper, [0.24, 0.26, 2.38], [3.16, 0.52, 0], 0xbec7ce, { metalness: 0.7, roughness: 0.35 });
+    addBox(camper, [0.24, 0.26, 2.38], [-2.68, 0.52, 0], 0xbec7ce, { metalness: 0.7, roughness: 0.35 });
+    const camperWheelGeom = new THREE.CylinderGeometry(0.46, 0.46, 0.34, 12);
+    const camperWheelMat = new THREE.MeshStandardMaterial({ color: 0x1e2124, roughness: 0.92 });
+    for (const wx of [-1.45, 1.85]) {
+      for (const wz of [-1.1, 1.1]) {
+        const w = new THREE.Mesh(camperWheelGeom, camperWheelMat);
+        w.rotation.x = Math.PI / 2;
+        w.position.set(wx, 0.42, wz);
+        camper.add(w);
+      }
+    }
     target.add(camper);
 
     const brazierMat = new THREE.MeshStandardMaterial({ color: 0x3b2a22, metalness: 0.6, roughness: 0.6 });
@@ -1626,10 +1650,10 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
       parent.add(g);
     };
 
-    const addAnubisStatue = (parent: THREE.Group, x: number, y: number, z: number, faceDirX: number) => {
+    const addAnubisStatue = (parent: THREE.Group, x: number, y: number, z: number, rotY: number) => {
       const g = new THREE.Group();
       g.position.set(x, y, z);
-      g.rotation.y = faceDirX < 0 ? -Math.PI / 2 : Math.PI / 2;
+      g.rotation.y = rotY;
       const plinth = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.4, 2.2), hieroMat);
       plinth.position.y = 0.7;
       const legs = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.1, 0.85), basaltMat);
@@ -2008,9 +2032,9 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
           }
 
           // Guardian Statues: Anubis at portal, Seated Pharaoh + Standing Anubis in niches, + Crouching Sphinxes!
-          addAnubisStatue(segGroup, side * 12.6, 0, fZ + outDir * 3.0, -side);
+          addAnubisStatue(segGroup, side * 12.6, 0, fZ + outDir * 3.0, Math.atan2(-side, 0));
           addSeatedPharaohStatue(segGroup, side * 18.8, 0, fZ + outDir * 1.4, outDir > 0 ? 1 : -1);
-          addAnubisStatue(segGroup, side * 26.8, 0, fZ + outDir * 1.4, outDir > 0 ? 1 : -1);
+          addAnubisStatue(segGroup, side * 26.8, 0, fZ + outDir * 1.4, Math.atan2(0, outDir));
           addCrouchingSphinx(segGroup, side * 15.6, 0.2, fZ + outDir * 11.2, outDir > 0 ? -side * 0.25 : Math.PI + side * 0.25);
 
           // Half-buried tilted carved sarcophagus + reclining skeletons & bronze candelabras!
@@ -2034,7 +2058,7 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
         }
         for (const side of [-1, 1] as const) {
           if (idx % 4 === 1) {
-            addAnubisStatue(segGroup, side * 11.9, 0.9, 1.6, -side);
+            addAnubisStatue(segGroup, side * 11.9, 0.9, 1.6, Math.atan2(-side, 0));
             const sx = side * 12.2;
             const coffin = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.05, 3.1), goldCapMat);
             coffin.position.set(sx, 1.4, -2.0);
@@ -2083,20 +2107,31 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
 
     target.userData.tunnelSamples = tunnelSamples;
 
-    // --- Circuit Mode Final Curve Ruins, Flaming Obelisks & Desert Rocks (fills approach to Start/Finish!) ---
+    // --- Circuit Mode Final Approach: Via Sacra of Sphinxes, Obelisks, Ruin Columns, Boulders & Braziers ---
     if (activeCircuit) {
       const brazierBaseMat = new THREE.MeshStandardMaterial({ color: 0x3b2a22, metalness: 0.6, roughness: 0.6 });
-      for (let k = 0; k < 6; k += 1) {
-        const cz = -210 + k * 32;
+      const rockClusterGeom = new THREE.DodecahedronGeometry(1.85, 0);
+      for (let k = 0; k < 22; k += 1) {
+        const cz = -460 + k * 28;
         for (const side of [-1, 1] as const) {
-          const pt = roadSidePoint(cz, side, 8.5 + (k % 2) * 3.5);
+          const pt = roadSidePoint(cz, side, 9.5 + (k % 2) * 3.0);
           const by = terrainHeight(pt.x, pt.z);
-          if (k % 2 === 0) {
-            // Ancient Papyrus Ruin Column + flaming brazier lining the final bend
+          if (k % 3 === 0) {
+            // Crouching Sphinx facing the road along the Via Sacra
+            const roadAim = roadPoint(cz);
+            const sphinxYaw = Math.atan2(roadAim.x - pt.x, roadAim.z - pt.z);
+            addCrouchingSphinx(target, pt.x, by - 0.1, pt.z, sphinxYaw);
+          } else if (k % 3 === 1) {
+            // Ancient Papyrus Ruin Column + weathered stone drum beside it
             const col = new THREE.Mesh(papyrusColGeom, muralMat);
             col.position.set(pt.x, by - 0.5, pt.z);
-            col.scale.set(0.85, 0.72 + (k % 3) * 0.12, 0.85);
+            col.scale.set(0.9, 0.78 + (k % 3) * 0.12, 0.9);
             target.add(col);
+            const drift = new THREE.Mesh(new THREE.SphereGeometry(4.2, 10, 6), sandDriftMat);
+            drift.position.set(pt.x + side * 2.5, by - 1.1, pt.z + 2.0);
+            drift.scale.set(1.5, 0.36, 1.3);
+            drift.userData.noCollision = true;
+            target.add(drift);
           } else {
             // Hieroglyphic Obelisk with golden capstone
             const g = new THREE.Group();
@@ -2114,7 +2149,38 @@ export function buildDesertBiome(target: THREE.Group, random: () => number) {
             target.add(g);
           }
           // Flaming desert brazier closer to the shoulder
-          const bPt = roadSidePoint(cz + 14, side, 3.4);
+          const bPt = roadSidePoint(cz + 12, side, 3.6);
+          const bg = new THREE.Group();
+          bg.position.set(bPt.x, terrainHeight(bPt.x, bPt.z), bPt.z);
+          const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.45, 1.4, 8), brazierBaseMat);
+          bowl.position.y = 0.7;
+          const fl = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.3, 6), torchMat);
+          fl.position.y = 1.85;
+          fl.userData.noMerge = true;
+          fl.userData.noCollision = true;
+          anim.fires!.push(fl);
+          bg.add(bowl, fl);
+          addGlowHalo(bg, 0, 1.95, 0, 0xff9224, 3.8, 0.7, target);
+          target.add(bg);
+
+          // Roadside sandstone boulder clusters along the final stretch (-460..-236)
+          if (cz < -236) {
+            for (let rb = 0; rb < 2; rb += 1) {
+              const rPt = roadSidePoint(cz + 6 + rb * 13, side, 6.5 + rb * 5.5);
+              const rMesh = new THREE.Mesh(rockClusterGeom, naturalRockMat);
+              const rs = 0.8 + ((k + rb) % 3) * 0.45;
+              rMesh.position.set(rPt.x, terrainHeight(rPt.x, rPt.z) + 0.35 * rs, rPt.z);
+              rMesh.scale.set(rs * 1.25, rs * 0.75, rs);
+              rMesh.rotation.set(0.3 * rb, (k + rb) * 0.9, 0.2);
+              target.add(rMesh);
+            }
+          }
+        }
+      }
+      // Launch straight braziers & ruin pillars leading from Start/Finish into the Pyramid Pylon
+      for (const lz of [736, 722]) {
+        for (const side of [-1, 1] as const) {
+          const bPt = roadSidePoint(lz, side, 3.6);
           const bg = new THREE.Group();
           bg.position.set(bPt.x, terrainHeight(bPt.x, bPt.z), bPt.z);
           const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.45, 1.4, 8), brazierBaseMat);
