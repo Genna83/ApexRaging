@@ -40,19 +40,144 @@ function insertCollider(grid: ColliderGrid, col: StaticCollider) {
   }
 }
 
+/**
+ * Returns true when an object should be skipped by the static ColliderGrid.
+ * Animated/moving props set `noMerge = true` to avoid static batching and skip static colliders;
+ * static non-merged props that still require collision can opt in with `userData.forceCollision = true`.
+ */
 function hasNoCollisionFlag(obj: THREE.Object3D, stopAt: THREE.Object3D): boolean {
   let curr: THREE.Object3D | null = obj;
   while (curr && curr !== stopAt) {
-    if (curr.userData.noCollision || curr.userData.noMerge || !curr.visible) return true;
+    if (curr.userData.noCollision || !curr.visible) return true;
+    if (curr.userData.noMerge && !curr.userData.forceCollision) return true;
     curr = curr.parent;
   }
   return false;
+}
+
+const _camLocalFrom = new THREE.Vector3();
+const _camLocalTo = new THREE.Vector3();
+
+/**
+ * Fast spring-arm camera obstruction test against the spatial-hash ColliderGrid.
+ * Returns a fraction in [0.26, 1.0] indicating how far along `fromPos -> toPos`
+ * the camera can sit without clipping behind or inside a solid wall/column.
+ */
+export function findCameraClearFraction(
+  environments: (THREE.Group | null)[],
+  fromPos: THREE.Vector3,
+  toPos: THREE.Vector3,
+  pad = 1.0,
+): number {
+  let bestT = 1.0;
+  const steps = 12;
+
+  for (let e = 0; e < environments.length; e += 1) {
+    const env = environments[e];
+    if (!env) continue;
+    const grid = env.userData.colliderGrid as ColliderGrid | undefined;
+    if (!grid || grid.cells.size === 0) continue;
+
+    _camLocalFrom.copy(fromPos).sub(env.position);
+    _camLocalTo.copy(toPos).sub(env.position);
+
+    let prevClearT = 0.26;
+    for (let s = 1; s <= steps; s += 1) {
+      const t = s / steps;
+      if (t >= bestT) break;
+      const px = _camLocalFrom.x + (_camLocalTo.x - _camLocalFrom.x) * t;
+      const py = _camLocalFrom.y + (_camLocalTo.y - _camLocalFrom.y) * t;
+      const pz = _camLocalFrom.z + (_camLocalTo.z - _camLocalFrom.z) * t;
+
+      const cx = Math.floor(px / grid.cellSize);
+      const cz = Math.floor(pz / grid.cellSize);
+      const list = grid.cells.get(cellHash(cx, cz));
+      let hit = false;
+      if (list) {
+        for (let i = 0; i < list.length; i += 1) {
+          const col = list[i];
+          if (py < col.minY - 0.3 || py > col.maxY + 0.5) continue;
+          const dx = px - col.x;
+          const dz = pz - col.z;
+          if (col.isCircle) {
+            const r = col.hx + pad;
+            if (dx * dx + dz * dz < r * r) {
+              hit = true;
+              break;
+            }
+          } else {
+            const lx = dx * col.cos + dz * col.sin;
+            const lz = -dx * col.sin + dz * col.cos;
+            if (Math.abs(lx) < col.hx + pad && Math.abs(lz) < col.hz + pad) {
+              hit = true;
+              break;
+            }
+          }
+        }
+      }
+      if (hit) {
+        bestT = Math.min(bestT, Math.max(0.26, prevClearT));
+        break;
+      }
+      prevClearT = t;
+    }
+  }
+  return bestT;
 }
 
 function isNonSolidMaterial(mat: THREE.Material | THREE.Material[] | undefined): boolean {
   if (!mat) return true;
   const list = Array.isArray(mat) ? mat : [mat];
   return list.every((m) => m.depthWrite === false || (m.transparent && m.opacity < 0.7));
+}
+
+/**
+ * Fast ceiling / overhead-arch camera clearance test against `ceilingGrid`.
+ * Returns the maximum safe world Y for the camera (or Infinity if no overhead ceiling blocks the arm).
+ */
+export function findCameraClearCeilingY(
+  environments: (THREE.Group | null)[],
+  fromPos: THREE.Vector3,
+  toPos: THREE.Vector3,
+  pad = 1.05,
+): number {
+  let minSafeY = Infinity;
+  const steps = 10;
+
+  for (let e = 0; e < environments.length; e += 1) {
+    const env = environments[e];
+    if (!env) continue;
+    const grid = env.userData.ceilingGrid as ColliderGrid | undefined;
+    if (!grid || grid.cells.size === 0) continue;
+
+    _camLocalFrom.copy(fromPos).sub(env.position);
+    _camLocalTo.copy(toPos).sub(env.position);
+    const minValidRoofY = _camLocalFrom.y + 1.4;
+
+    for (let s = 0; s <= steps; s += 1) {
+      const t = s / steps;
+      const px = _camLocalFrom.x + (_camLocalTo.x - _camLocalFrom.x) * t;
+      const pz = _camLocalFrom.z + (_camLocalTo.z - _camLocalFrom.z) * t;
+
+      const cx = Math.floor(px / grid.cellSize);
+      const cz = Math.floor(pz / grid.cellSize);
+      const list = grid.cells.get(cellHash(cx, cz));
+      if (!list) continue;
+      for (let i = 0; i < list.length; i += 1) {
+        const col = list[i];
+        if (col.minY < minValidRoofY) continue;
+        const dx = px - col.x;
+        const dz = pz - col.z;
+        const lx = dx * col.cos + dz * col.sin;
+        const lz = -dx * col.sin + dz * col.cos;
+        if (Math.abs(lx) < col.hx + 0.85 && Math.abs(lz) < col.hz + 0.85) {
+          const worldSafeY = env.position.y + col.minY - pad;
+          if (worldSafeY < minSafeY) minSafeY = worldSafeY;
+        }
+      }
+    }
+  }
+  return minSafeY;
 }
 
 const _corner = new THREE.Vector3();
@@ -70,12 +195,14 @@ export function buildEnvironmentColliders(
   environment: THREE.Group,
   surfaceYAt: (x: number, z: number) => number,
   exclusions: SpawnExclusion[] = [],
+  isOnRoad?: (x: number, z: number, pad: number) => boolean,
 ): ColliderGrid {
   const grid: ColliderGrid = { cellSize: CELL_SIZE, cells: new Map() };
+  const ceilingGrid: ColliderGrid = { cellSize: CELL_SIZE, cells: new Map() };
   environment.updateWorldMatrix(true, true);
   const envInverse = environment.matrixWorld.clone().invert();
 
-  const tryAdd = (localMat: THREE.Matrix4, geom: THREE.BufferGeometry) => {
+  const tryAdd = (localMat: THREE.Matrix4, geom: THREE.BufferGeometry, ceilingOnly = false) => {
     if (!geom.boundingBox) geom.computeBoundingBox();
     const bb = geom.boundingBox;
     if (!bb) return;
@@ -133,8 +260,37 @@ export function buildEnvironmentColliders(
     const localSurfaceY = surfaceYAt(cx, cz);
     // Flat ground markings / curbs / pads / finish tiles -> drivable
     if (maxY <= localSurfaceY + 0.35) return;
-    // Overhead arch beams, bridge roofs, clouds, airplanes -> drivable underneath
-    if (minY >= localSurfaceY + 2.35) return;
+    // Overhead arch beams, bridge roofs, tunnel ceilings -> drivable underneath, index for camera ceiling clearance BEFORE isOnRoad!
+    if (minY >= localSurfaceY + 2.35) {
+      if (minY < localSurfaceY + 20.0) {
+        const e = localMat.elements;
+        const scaleX = Math.hypot(e[0], e[2]);
+        const scaleZ = Math.hypot(e[8], e[10]);
+        const cos = scaleX > 0.001 ? e[0] / scaleX : 1;
+        const sin = scaleX > 0.001 ? e[2] / scaleX : 0;
+        const hx = scaleX > 0.001 ? Math.max(lx * scaleX, 0.3) : aabbHx;
+        const hz = scaleZ > 0.001 ? Math.max(lz * scaleZ, 0.3) : aabbHz;
+        insertCollider(ceilingGrid, {
+          x: cx,
+          z: cz,
+          hx,
+          hz,
+          cos,
+          sin,
+          minY,
+          maxY,
+          isCircle: false,
+        });
+      }
+      return;
+    }
+    if (ceilingOnly) return;
+
+    // Never allow any stray/tilted ground collider to intrude onto the drivable road surface!
+    if (isOnRoad) {
+      const minHalf = Math.min(aabbHx, aabbHz);
+      if (isOnRoad(cx, cz, 0.25) || isOnRoad(cx, cz, Math.min(minHalf * 0.9, 3.2))) return;
+    }
 
     const e = localMat.elements;
     const tilted = Math.abs(e[1]) > 0.45 || Math.abs(e[9]) > 0.45;
@@ -199,7 +355,8 @@ export function buildEnvironmentColliders(
   environment.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh) return;
-    if (hasNoCollisionFlag(mesh, environment)) return;
+    const isCameraCeiling = Boolean(mesh.userData.cameraCeiling);
+    if (!isCameraCeiling && hasNoCollisionFlag(mesh, environment)) return;
     if (isNonSolidMaterial(mesh.material as THREE.Material | THREE.Material[])) return;
 
     const geom = mesh.geometry;
@@ -217,15 +374,16 @@ export function buildEnvironmentColliders(
       for (let i = 0; i < inst.count; i += 1) {
         inst.getMatrixAt(i, _instMat);
         _combinedMat.multiplyMatrices(baseClone, _instMat);
-        tryAdd(_combinedMat, geom);
+        tryAdd(_combinedMat, geom, isCameraCeiling);
       }
     } else {
       _combinedMat.multiplyMatrices(envInverse, mesh.matrixWorld);
-      tryAdd(_combinedMat, geom);
+      tryAdd(_combinedMat, geom, isCameraCeiling);
     }
   });
 
   environment.userData.colliderGrid = grid;
+  environment.userData.ceilingGrid = ceilingGrid;
   return grid;
 }
 

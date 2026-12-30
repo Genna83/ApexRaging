@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PowerUpType, RoadHazardType } from './types';
+import { type PowerUpType, type RoadHazardType } from './types';
 
 export function makeRoadHazard(type: RoadHazardType) {
   const group = new THREE.Group();

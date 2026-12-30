@@ -1,8 +1,18 @@
 import { createClient, type User } from '@supabase/supabase-js';
 import type { GameMode, MusicTrackId } from '../game/types';
 
-const SUPABASE_URL = 'https://ocdxwhhtimmbvsgiqhpr.supabase.co';
-const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_Rmc-H8KSKTF4qbcq21g5hw_GR1tvpw3';
+const viteEnv = (import.meta as { env?: Record<string, string | undefined> }).env;
+const FALLBACK_SUPABASE_URL = 'https://ocdxwhhtimmbvsgiqhpr.supabase.co';
+const FALLBACK_SUPABASE_KEY = 'sb_publishable_Rmc-H8KSKTF4qbcq21g5hw_GR1tvpw3';
+const SUPABASE_URL = viteEnv?.VITE_SUPABASE_URL || FALLBACK_SUPABASE_URL;
+const SUPABASE_PUBLISHABLE_KEY =
+  viteEnv?.VITE_SUPABASE_PUBLISHABLE_KEY ||
+  viteEnv?.VITE_SUPABASE_ANON_KEY ||
+  FALLBACK_SUPABASE_KEY;
+
+if (viteEnv?.DEV && (!viteEnv?.VITE_SUPABASE_URL || !(viteEnv?.VITE_SUPABASE_PUBLISHABLE_KEY || viteEnv?.VITE_SUPABASE_ANON_KEY))) {
+  console.info('[Apex] Using embedded public Supabase demo config. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in .env to target your own project.');
+}
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: {
@@ -125,20 +135,77 @@ export async function fetchProfilePreferences(userId: string): Promise<UserPrefe
   return data as UserPreferences;
 }
 
+/** Ensures a profiles row exists for the user without overwriting a customized display_name. */
+export async function ensureProfileExists(user: User) {
+  const { error } = await supabase.from('profiles').upsert(
+    {
+      id: user.id,
+      display_name: getGoogleDisplayName(user),
+      avatar_url: getGoogleAvatarUrl(user),
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'id', ignoreDuplicates: true },
+  );
+  return { error };
+}
+
 export async function upsertProfilePreferences(
   user: User,
   prefs: Partial<Omit<UserPreferences, 'display_name' | 'avatar_url'>> & { display_name?: string },
 ) {
-  const payload = {
-    id: user.id,
-    display_name: prefs.display_name ?? getGoogleDisplayName(user),
+  const now = new Date().toISOString();
+  if (prefs.display_name !== undefined) {
+    const payload = {
+      id: user.id,
+      display_name: prefs.display_name,
+      avatar_url: getGoogleAvatarUrl(user),
+      ...prefs,
+      updated_at: now,
+    };
+    const { error } = await supabase.from('profiles').upsert(payload, { onConflict: 'id' });
+    return { error };
+  }
+
+  // Never clobber a user's custom display_name when updating preferences.
+  await ensureProfileExists(user);
+  const updatePayload = {
     avatar_url: getGoogleAvatarUrl(user),
     ...prefs,
-    updated_at: new Date().toISOString(),
+    updated_at: now,
   };
-
-  const { error } = await supabase.from('profiles').upsert(payload, { onConflict: 'id' });
+  const { error } = await supabase.from('profiles').update(updatePayload).eq('id', user.id);
   return { error };
+}
+
+export const MIN_PLAUSIBLE_TIME_MS = 5000;
+export const MAX_PLAUSIBLE_TIME_MS = 3600000;
+
+export function validateRunRecord(params: {
+  runKey: string;
+  bestTimeMs: number;
+  totalTimeMs: number;
+  lapsCompleted: number;
+  maxLevel: number;
+}): { valid: boolean; reason?: string } {
+  if (!params.runKey) return { valid: false, reason: 'missing_run_key' };
+  if (!Number.isFinite(params.bestTimeMs) || params.bestTimeMs < MIN_PLAUSIBLE_TIME_MS || params.bestTimeMs > MAX_PLAUSIBLE_TIME_MS) {
+    return { valid: false, reason: 'implausible_best_time' };
+  }
+  if (
+    !Number.isFinite(params.totalTimeMs) ||
+    params.totalTimeMs < MIN_PLAUSIBLE_TIME_MS ||
+    params.totalTimeMs < params.bestTimeMs ||
+    params.totalTimeMs > MAX_PLAUSIBLE_TIME_MS * 2
+  ) {
+    return { valid: false, reason: 'implausible_total_time' };
+  }
+  if (!Number.isFinite(params.lapsCompleted) || params.lapsCompleted < 1 || params.lapsCompleted > 99) {
+    return { valid: false, reason: 'invalid_laps' };
+  }
+  if (!Number.isFinite(params.maxLevel) || params.maxLevel < 1 || params.maxLevel > 8) {
+    return { valid: false, reason: 'invalid_level' };
+  }
+  return { valid: true };
 }
 
 export async function saveRunRecord(params: {
@@ -155,9 +222,13 @@ export async function saveRunRecord(params: {
 }) {
   const { user, runKey, gameMode, bestTimeMs, totalTimeMs, lapsCompleted, maxLevel, completed, biomeName, carName } =
     params;
-  if (!Number.isFinite(bestTimeMs) || bestTimeMs <= 0 || !runKey) return { saved: false };
+  if (gameMode === 'race' && !completed) {
+    return { saved: false, reason: 'incomplete_race' };
+  }
+  const check = validateRunRecord({ runKey, bestTimeMs, totalTimeMs, lapsCompleted, maxLevel });
+  if (!check.valid) return { saved: false, reason: check.reason };
 
-  await upsertProfilePreferences(user, {});
+  await ensureProfileExists(user);
 
   const { error } = await supabase.from('race_records').upsert(
     {
@@ -250,14 +321,32 @@ export async function fetchWorldTop20(
   gameMode: GameMode,
   options?: LeaderboardFilterOptions,
 ): Promise<LeaderboardEntry[]> {
+  // Prefer single round-trip server-side deduplicated RPC when deployed
+  try {
+    const { data: rpcData, error: rpcError } = await supabase.rpc('get_world_top20', {
+      p_game_mode: gameMode,
+      p_biome_name: options?.biomeName ?? null,
+      p_car_name: options?.carName && options.carName !== 'ALL' ? options.carName : null,
+    });
+    if (!rpcError && Array.isArray(rpcData)) {
+      return rpcData as LeaderboardEntry[];
+    }
+  } catch {
+    // Fall back to direct table query if RPC is not yet provisioned
+  }
+
   if (gameMode === 'time_attack' || gameMode === 'race') {
     let query = supabase
       .from('race_records')
       .select('id, user_id, game_mode, best_time_ms, total_time_ms, laps_completed, max_level, completed, biome_name, car_name, updated_at')
       .eq('game_mode', gameMode)
+      .gte('best_time_ms', MIN_PLAUSIBLE_TIME_MS)
       .order(gameMode === 'race' ? 'total_time_ms' : 'best_time_ms', { ascending: true })
       .limit(120);
 
+    if (gameMode === 'race') {
+      query = query.eq('completed', true);
+    }
     if (options?.biomeName) {
       query = query.eq('biome_name', options.biomeName);
     }
@@ -332,9 +421,13 @@ export async function fetchMyTop5(
     .from('race_records')
     .select('id, user_id, game_mode, best_time_ms, total_time_ms, laps_completed, max_level, completed, biome_name, car_name, updated_at')
     .eq('user_id', user.id)
-    .eq('game_mode', gameMode);
+    .eq('game_mode', gameMode)
+    .gte('best_time_ms', MIN_PLAUSIBLE_TIME_MS);
 
   if (gameMode === 'time_attack' || gameMode === 'race') {
+    if (gameMode === 'race') {
+      query = query.eq('completed', true);
+    }
     if (options?.biomeName) {
       query = query.eq('biome_name', options.biomeName);
     }
@@ -349,6 +442,8 @@ export async function fetchMyTop5(
       .order('max_level', { ascending: false })
       .order('laps_completed', { ascending: false })
       .order('best_time_ms', { ascending: true });
+  } else if (gameMode === 'race') {
+    query = query.order('total_time_ms', { ascending: true });
   } else {
     query = query.order('best_time_ms', { ascending: true });
   }

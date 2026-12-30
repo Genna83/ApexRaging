@@ -61,6 +61,7 @@ export interface MinimapState {
 }
 
 export interface HudState {
+  runId?: number;
   started: boolean;
   paused: boolean;
   gameMode: GameMode;
@@ -78,6 +79,8 @@ export interface HudState {
   sound: boolean;
   musicTrack: MusicTrackId;
   gamepadConnected: boolean;
+  vrSupported?: boolean;
+  vrActive?: boolean;
   level: number;
   levelName: string;
   biomeEffect: string;
@@ -275,6 +278,7 @@ export interface RaceCar {
   exterior: THREE.Group;
   cockpit: THREE.Group;
   cockpitEye: THREE.Vector3;
+  cockpitDefaultPitch?: number;
   wheels: THREE.Group[];
   frontWheelPivots: THREE.Group[];
   steeringWheel: THREE.Group | null;
@@ -382,7 +386,7 @@ export interface RoadPowerUp {
 
 export const yAxis = new THREE.Vector3(0, 1, 0);
 export const clamp = THREE.MathUtils.clamp;
-export const COCKPIT_DEFAULT_PITCH = -0.03;
+export const COCKPIT_DEFAULT_PITCH = -0.072;
 export const COCKPIT_RETURN_DELAY = 1.2;
 export const ROAD_HALF_WIDTH = 9;
 export const ROAD_START_Z = 760;
@@ -408,4 +412,24 @@ export const midiToFrequency = (note: number) => 440 * Math.pow(2, (note - 69) /
 // change zone spans the gap and mixes both landscapes gradually.
 export const TRANSITION_ZONE_START = -240;
 export const TRANSITION_ZONE_END = ROAD_VISUAL_END_Z - 145;
+
+/** Single source of truth for Y-fork destination biome (used by both 3D portals and transition logic). */
+export function getNextBiomeIndex(
+  levelIndex: number,
+  branch: 'left' | 'right',
+  gameMode?: GameMode,
+): number {
+  const normalized = ((levelIndex % LEVELS.length) + LEVELS.length) % LEVELS.length;
+  if (gameMode === 'time_attack') return normalized;
+  if (branch === 'left') return (normalized + 1) % LEVELS.length;
+  // Never skip Mars (last biome) when taking the right fork from Moon
+  if (normalized === LEVELS.length - 2) return LEVELS.length - 1;
+  return (normalized + 2) % LEVELS.length;
+}
+
+/** Shortest-path angular interpolation in radians (handles ±π wrap without 360° spin glitches). */
+export function lerpAngle(a: number, b: number, t: number): number {
+  const diff = Math.atan2(Math.sin(b - a), Math.cos(b - a));
+  return a + diff * t;
+}
 

@@ -8,11 +8,10 @@ import {
   getIglooBlockTexture,
   getSphinxLimestoneTexture,
   getSphinxNemesTexture,
-  getTimberWoodTexture,
 } from './biomeTextures';
 import { addFlickerPointLight, addGlowHalo, addPulsePointLight } from './lighting';
 import { groundedMinY } from './marsBiome';
-import { getActiveRoadCircuit, roadElevation, roadSidePoint, terrainHeight } from './road';
+import { getActiveRoadCircuit, roadSidePoint, terrainHeight } from './road';
 import { getPbrMaterialSet, getSolarCellTexture } from './textures';
 import { registerAmbientSound } from './types';
 

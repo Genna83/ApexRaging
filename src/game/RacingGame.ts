@@ -7,12 +7,32 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { AudioEngine } from './audio';
 import {
+  ActiveMissile,
+  clearCombatEntitiesFromScene,
+  createMissileEntity,
+  disposeMissileMesh as disposeSceneMissileMesh,
+  ExplosionParticle,
+  spawnExplosionParticles,
+  stepExplosionParticles,
+} from './combat';
+import { FixedTimestepAccumulator } from './fixedStep';
+import {
   createGhostCar,
   disposeCar,
   disposeObjectResources,
   distanceToSegment,
   wrapAround,
 } from './geometry';
+import { QualityMonitor, QualityTier } from './qualityMonitor';
+import {
+  AI_DRIVER_NAMES,
+  computeRaceGaps,
+  computeRacePosition,
+  computeRaceStandings,
+  computeUpcomingSharpTurn,
+  computeVehicleGear,
+  formatRaceTime,
+} from './raceTelemetry';
 import { makeRoadHazard, makeRoadPowerUp } from './hazards';
 import {
   applyGlobalLightingBlend,
@@ -30,7 +50,12 @@ import {
   getCircuit,
   projectOntoCircuit,
 } from './circuits';
-import { ColliderGrid, resolveCircleAgainstGrid } from './colliders';
+import {
+  ColliderGrid,
+  findCameraClearCeilingY,
+  findCameraClearFraction,
+  resolveCircleAgainstGrid,
+} from './colliders';
 import {
   carGroundHeight,
   createPbrBlendMaterial,
@@ -55,7 +80,12 @@ import {
   saveTimeRecord,
   saveUserSettings,
 } from './storage';
-import { getAtmosphereTexture, preloadAllPbrTextures, setMaxTextureAnisotropy } from './textures';
+import {
+  clearPbrOnLoadCallback,
+  getAtmosphereTexture,
+  preloadAllPbrTextures,
+  setMaxTextureAnisotropy,
+} from './textures';
 import {
   AI_CAR_COUNT,
   AI_COLORS,
@@ -70,8 +100,10 @@ import {
   COCKPIT_DEFAULT_PITCH,
   COCKPIT_RETURN_DELAY,
   GameMode,
+  getNextBiomeIndex,
   HudState,
   LANDSCAPE_TRANSITION_DISTANCE,
+  lerpAngle,
   LEVELS,
   LevelTheme,
   MinimapState,
@@ -103,16 +135,7 @@ import { updateWorldPropAnimations } from './worldProps';
 const CIRCUIT_START_OFFSET_METERS = 12;
 const RACE_AI_COUNT = 7;
 const DEFAULT_RACE_LAPS = 3;
-const F1_POINTS = [25, 18, 15, 12, 10, 8, 6, 4];
-export const AI_DRIVER_NAMES = [
-  'L. ROSSI',
-  'M. VERMEER',
-  'K. TANAKA',
-  'E. MOREAU',
-  'S. VANCE',
-  'A. KONIG',
-  'D. SILVA',
-];
+export { AI_DRIVER_NAMES };
 
 export class RacingGame {
   private mount: HTMLElement;
@@ -123,6 +146,17 @@ export class RacingGame {
   private composer: EffectComposer;
   private bloomPass: UnrealBloomPass;
   private lightingRig: GlobalLightingRig;
+  private tunnelDarkness = 0;
+  private camObstructionScale = 1;
+  private camCeilingOffset = 0;
+  private camAppliedOffset = new THREE.Vector3();
+  private vrRig = new THREE.Group();
+  private vrSupported = false;
+  private vrActive = false;
+  private vrSession: XRSession | null = null;
+  private vrHeadOffset = new THREE.Vector3();
+  private prevVrFirePressed = false;
+  private prevVrRecenterPressed = false;
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private controls: OrbitControls;
   private player!: RaceCar;
@@ -139,13 +173,36 @@ export class RacingGame {
   private aiTurboTimers: number[] = [];
   private aiGhostTimers: number[] = [];
   private aiGhostVisuals: boolean[] = [];
-  private aiLapStartMs: number[] = [];
+  private aiLapElapsedMs: number[] = [];
   private aiBestLapMs: (number | null)[] = [];
   private aiFinishTimeMs: (number | null)[] = [];
   private playerBestLapMs: number | null = null;
   private fastestLapMs: number | null = null;
   private fastestLapHolder: string | null = null;
   private frozenRunTimeMs: number | null = null;
+  private simRunMs = 0;
+  private simLapMs = 0;
+  private simGateMs = 0;
+  private evolutionGatesInLap = 0;
+  private _mdLocalVec = new THREE.Vector3();
+  private _skidPos = new THREE.Vector3();
+  private _skidQuat = new THREE.Quaternion();
+  private _skidScale = new THREE.Vector3(1, 1, 1);
+  private _hazardCurrVec = new THREE.Vector3();
+  private _hazardPrevVec = new THREE.Vector3();
+  private _puLocalVec = new THREE.Vector3();
+  private _fwdVec = new THREE.Vector3();
+  private _camTargetVec = new THREE.Vector3();
+  private _camDeltaVec = new THREE.Vector3();
+  private _camOffsetVec = new THREE.Vector3();
+  private _camUnobstructedVec = new THREE.Vector3();
+  private _camSpherical = new THREE.Spherical();
+  private _camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private _camQuat = new THREE.Quaternion();
+  private _camDirVec = new THREE.Vector3();
+  private _camUpVec = new THREE.Vector3();
+  private _camEyeVec = new THREE.Vector3();
+  private _camLookVec = new THREE.Vector3();
   private raceTotalLaps = DEFAULT_RACE_LAPS;
   private raceDifficulty: RaceDifficulty = 'normal';
   private isChampionship = false;
@@ -159,10 +216,8 @@ export class RacingGame {
   private opponentGhost: { name: string; bestMs: number; levelIndex: number; track: [number, number, number, number][] } | null = null;
   private ghostRecordTimer = 0;
   private bestTimeMs: number | null = null;
-  private timeAttackArmed = true;
   private started = false;
   private paused = false;
-  private pauseStartedAt = 0;
   private preferredCameraMode: CameraMode = 'chase';
   private gameMode: GameMode = 'evolution';
   private startLevel = 0;
@@ -193,7 +248,7 @@ export class RacingGame {
   private customCarNumber = 7;
   private appliedCarColor: number | null = null;
   private appliedCarNumber = 7;
-  private runStart = performance.now();
+  private runId = 0;
   private isCoarsePointer =
     typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
   private onNewBestGhost:
@@ -204,24 +259,10 @@ export class RacingGame {
         ghost: [number, number, number, number][];
       }) => void)
     | null = null;
-  private activeMissiles: {
-    mesh: THREE.Group;
-    heading: number;
-    speed: number;
-    life: number;
-    target: RaceCar | null;
-    fromAi?: boolean;
-  }[] = [];
-  private explosionParticles: {
-    mesh: THREE.Mesh;
-    vel: THREE.Vector3;
-    life: number;
-    maxLife: number;
-  }[] = [];
+  private activeMissiles: ActiveMissile[] = [];
+  private explosionParticles: ExplosionParticle[] = [];
   private collisionTimer = 0;
   private lap = 1;
-  private lapStart = performance.now();
-  private gateStart = performance.now();
   private lastGateTime = '00:00.000';
   private lapTimes: string[] = [];
   private timeRemaining = 45;
@@ -275,11 +316,9 @@ export class RacingGame {
   private comboSlipTick = 0;
   private comboDriftTick = 0;
   private autoAccel = false;
-  private qualityTier: 'high' | 'low' = 'high';
-  private fpsAccumTime = 0;
-  private fpsFrameCount = 0;
-  private lowFpsStreak = 0;
-  private highFpsStreak = 0;
+  private qualityTier: QualityTier = 'high';
+  private qualityMonitor = new QualityMonitor();
+  private physicsStep = new FixedTimestepAccumulator(60, 4);
   private skidMarkMesh!: THREE.InstancedMesh;
   private skidMarkMatrices: THREE.Matrix4[] = [];
   private skidMarkCount = 0;
@@ -314,6 +353,7 @@ export class RacingGame {
   private preloadedRightTransitionZone: THREE.Group | null = null;
   private preloadTimer: number | null = null;
   private preloadRightTimer: number | null = null;
+  private preloadCleanupTimer: number | null = null;
   private preloadScheduled = false;
 
   constructor(mount: HTMLElement, onHud: (hud: HudState) => void) {
@@ -337,8 +377,23 @@ export class RacingGame {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
+    this.renderer.xr.enabled = true;
+    this.renderer.xr.setReferenceSpaceType('local');
+    this.scene.add(this.vrRig);
     this.renderer.domElement.className = 'game-canvas-element';
     mount.appendChild(this.renderer.domElement);
+
+    if (typeof navigator !== 'undefined' && 'xr' in navigator && navigator.xr) {
+      navigator.xr
+        .isSessionSupported('immersive-vr')
+        .then((supported) => {
+          this.vrSupported = supported;
+          if (!this.disposed) this.emitHud(true);
+        })
+        .catch(() => {
+          this.vrSupported = false;
+        });
+    }
 
     // Single permanent global lighting rig + atmospheric sky (ZERO shader recompiles on biome swap!)
     this.lightingRig = createGlobalLightingRig(this.scene, LEVELS[0]);
@@ -440,13 +495,17 @@ export class RacingGame {
     this.onNewBestGhost = cb;
   }
 
-  setMenuPreview(carIndex: number, levelIndex: number) {
+  setMenuPreview(carIndex: number, levelIndex: number, previewMode?: GameMode) {
     if (this.started || this.disposed) return;
     const nextCarIdx = clamp(Math.round(carIndex), 0, CAR_MODELS.length - 1);
     const nextLevelIdx = clamp(Math.round(levelIndex), 0, LEVELS.length - 1);
+    const nextMode = previewMode ?? this.gameMode;
+    const prevWasCircuit = this.activeCircuit !== null;
+    this.gameMode = nextMode;
+    const wantsCircuit = this.isCircuitMode();
     let worldChanged = false;
 
-    if (nextLevelIdx !== this.levelIndex) {
+    if (nextLevelIdx !== this.levelIndex || wantsCircuit !== prevWasCircuit) {
       this.clearPreloadedTransition();
       this.levelIndex = nextLevelIdx;
       setActiveRoadLevelIndex(nextLevelIdx);
@@ -459,8 +518,16 @@ export class RacingGame {
     if (nextCarIdx !== this.carModelIndex || worldChanged) {
       this.carModelIndex = nextCarIdx;
       this.playerMaxSpeed = CAR_MODELS[nextCarIdx].maxSpeed;
-      const startPos = roadPoint(720);
-      const startHeading = roadHeading(720);
+      let startPos: THREE.Vector3;
+      let startHeading: number;
+      if (this.activeCircuit) {
+        const pt = circuitPointAt(this.activeCircuit, CIRCUIT_START_OFFSET_METERS, 0);
+        startPos = pt.pos;
+        startHeading = pt.heading;
+      } else {
+        startPos = roadPoint(720);
+        startHeading = roadHeading(720);
+      }
       if (this.player) {
         this.scene.remove(this.player.group);
         disposeCar(this.player);
@@ -543,8 +610,11 @@ export class RacingGame {
           }
         | undefined;
       if (!env || !md) continue;
-      md.group.updateWorldMatrix(true, false);
-      const local = md.group.worldToLocal(new THREE.Vector3(x, 0, z));
+      if (this.transitionActive || !md.group.userData._wmReady) {
+        md.group.updateWorldMatrix(true, false);
+        md.group.userData._wmReady = true;
+      }
+      const local = md.group.worldToLocal(this._mdLocalVec.set(x, 0, z));
       if (Math.abs(local.x) <= md.halfWidth && local.z <= 30.0 && local.z >= -57.5) {
         const rampY =
           md.group.position.y +
@@ -609,47 +679,87 @@ export class RacingGame {
   }
 
   private updateQualityMonitor(rawDt: number) {
-    if (!this.started || this.paused || this.gameOver || this.finished) {
-      this.fpsAccumTime = 0;
-      this.fpsFrameCount = 0;
-      return;
-    }
-    if (rawDt <= 0 || rawDt > 0.25) return;
-    this.fpsAccumTime += rawDt;
-    this.fpsFrameCount += 1;
-    if (this.fpsAccumTime < 0.5) return;
-    const fps = this.fpsFrameCount / this.fpsAccumTime;
-    this.fpsAccumTime = 0;
-    this.fpsFrameCount = 0;
-
-    if (this.qualityTier === 'high') {
-      if (fps < 45) {
-        this.lowFpsStreak += 1;
-        this.highFpsStreak = 0;
-        if (this.lowFpsStreak >= 3) {
-          this.lowFpsStreak = 0;
-          this.applyQualityTier('low');
-        }
-      } else {
-        this.lowFpsStreak = 0;
-      }
-    } else if (fps >= 55) {
-      this.highFpsStreak += 1;
-      if (this.highFpsStreak >= 16) {
-        this.highFpsStreak = 0;
-        this.applyQualityTier('high');
-      }
-    } else {
-      this.highFpsStreak = 0;
-    }
+    const active = this.started && !this.paused && !this.gameOver && !this.finished;
+    const nextTier = this.qualityMonitor.sample(rawDt, active);
+    if (nextTier) this.applyQualityTier(nextTier);
   }
 
   private renderFrame() {
-    if (this.qualityTier === 'low') {
+    if (this.renderer.xr.isPresenting || this.qualityTier === 'low') {
       this.renderer.render(this.scene, this.camera);
     } else {
       this.composer.render();
     }
+  }
+
+  public async toggleVR() {
+    if (typeof navigator === 'undefined' || !('xr' in navigator) || !navigator.xr) return;
+    this.audio.ensureAudio();
+    if (this.vrSession) {
+      await this.vrSession.end().catch(() => {});
+      return;
+    }
+    try {
+      const session = await navigator.xr.requestSession('immersive-vr', {
+        optionalFeatures: ['local'],
+      });
+      this.vrSession = session;
+      this.vrActive = true;
+      this.paused = false;
+      this.vrHeadOffset.set(0, 0, 0);
+      if (!this.started) {
+        this.startGame({ gameMode: this.gameMode, startLevel: this.levelIndex, startCar: this.carModelIndex });
+      }
+      this.setCameraMode('cockpit');
+      this.controls.enabled = false;
+      this.scene.remove(this.camera);
+      this.camera.position.set(0, 0, 0);
+      this.camera.rotation.set(0, 0, 0);
+      this.vrRig.add(this.camera);
+      if (this.player) {
+        this.player.cockpit.visible = true;
+        this.player.exterior.visible = false;
+      }
+      // Meta Quest VR GPU optimizations: Fixed Foveated Rendering + 0.78x framebuffer scale + disable heavy shadow pass
+      this.renderer.xr.setFoveation(1.0);
+      this.renderer.xr.setFramebufferScaleFactor(0.78);
+      this.renderer.shadowMap.enabled = false;
+      this.lightingRig.sun.castShadow = false;
+      this.camera.near = 0.25;
+      this.camera.far = 480;
+      this.camera.updateProjectionMatrix();
+
+      session.addEventListener('end', () => {
+        this.vrSession = null;
+        this.vrActive = false;
+        if (this.disposed) return;
+        this.renderer.shadowMap.enabled = true;
+        this.lightingRig.sun.castShadow = true;
+        this.camera.near = this.mode === 'cockpit' ? 0.05 : 0.1;
+        this.camera.far = 1000;
+        this.camera.updateProjectionMatrix();
+        this.vrRig.remove(this.camera);
+        this.scene.add(this.camera);
+        this.controls.enabled = this.mode === 'orbit' || (this.mode === 'chase' && !this.isCoarsePointer);
+        this.resetCamera(this.mode === 'cockpit' ? 'chase' : this.mode);
+        this.emitHud(true);
+      });
+      await this.renderer.xr.setSession(session);
+      this.emitHud(true);
+    } catch {
+      this.vrSession = null;
+      this.vrActive = false;
+      this.emitHud(true);
+    }
+  }
+
+  public recenterVR() {
+    if (!this.renderer.xr.isPresenting) return;
+    // Clamp local head offset safely (max 1.5m) so recenter can NEVER teleport the rig away!
+    const hx = clamp(this.camera.position.x, -1.5, 1.5);
+    const hy = clamp(this.camera.position.y, -1.5, 1.5);
+    const hz = clamp(this.camera.position.z, -1.5, 1.5);
+    this.vrHeadOffset.set(-hx, -hy, -hz);
   }
 
   private getComboMultiplier() {
@@ -706,7 +816,6 @@ export class RacingGame {
     if (this.paused === paused) return;
     this.paused = paused;
     if (paused) {
-      this.pauseStartedAt = performance.now();
       this.keys = {};
       this.virtualControls = {
         accelerate: false,
@@ -718,14 +827,7 @@ export class RacingGame {
         fire: false,
       };
     } else {
-      if (this.pauseStartedAt > 0) {
-        const pauseDuration = performance.now() - this.pauseStartedAt;
-        this.lapStart += pauseDuration;
-        this.gateStart += pauseDuration;
-        this.runStart += pauseDuration;
-        this.pauseStartedAt = 0;
-        this.clock.getDelta();
-      }
+      this.clock.getDelta();
       const pads = navigator.getGamepads ? navigator.getGamepads() : [];
       const pad = pads.find((item) => item && item.connected);
       this.prevPadButtons = pad ? pad.buttons.map((b) => !!b?.pressed) : [];
@@ -740,7 +842,6 @@ export class RacingGame {
   openMenu() {
     this.started = false;
     this.paused = false;
-    this.pauseStartedAt = 0;
     this.keys = {};
     this.virtualControls = {
       accelerate: false,
@@ -829,7 +930,6 @@ export class RacingGame {
     }
     this.started = true;
     this.paused = false;
-    this.pauseStartedAt = 0;
     this.restart();
     this.setCameraMode(this.preferredCameraMode, false);
   }
@@ -889,19 +989,17 @@ export class RacingGame {
     environment: THREE.Group,
   ) {
     const theme = LEVELS[levelIndex];
-    const hazardCount = Math.max(24, Math.round(circuit.totalLength / 42));
+    const hazardCount = Math.max(16, Math.round(circuit.totalLength / 76));
     for (let i = 0; i < hazardCount; i += 1) {
       const s = 32 + (i / hazardCount) * (circuit.totalLength - 55);
       const lane = ((i % 3) - 1) * 3.4;
       let type: RoadHazardType;
       if (theme.detail === 'moon' || theme.detail === 'mars') {
-        type = i % 2 === 0 ? 'ramp' : 'oil';
+        type = i % 5 === 4 ? 'oil' : 'ramp';
       } else if (theme.detail === 'ice') {
-        type = i % 3 === 2 ? 'oil' : 'ice';
-      } else if (theme.detail === 'desert' || theme.detail === 'mountain') {
-        type = i % 4 === 0 ? 'ramp' : i % 2 === 0 ? 'puddle' : 'oil';
+        type = i % 5 === 4 ? 'oil' : 'ice';
       } else {
-        type = i % 3 === 0 ? 'ramp' : i % 2 === 0 ? 'puddle' : 'oil';
+        type = i % 5 === 4 ? 'oil' : i % 3 === 0 ? 'ramp' : 'puddle';
       }
       const group = makeRoadHazard(type);
       const pt = circuitPointAt(circuit, s, lane);
@@ -1124,23 +1222,21 @@ export class RacingGame {
       seed = (seed * 16807) % 2147483647;
       return (seed - 1) / 2147483646;
     };
-    const count = theme.detail === 'amazon' ? 18 : 15;
+    const count = theme.detail === 'amazon' ? 12 : 10;
     const laneChoices = [-4.4, -2.2, 0, 2.2, 4.4];
     for (let i = 0; i < count; i += 1) {
       const t = (i + 0.5) / count;
       const z = THREE.MathUtils.lerp(665, -210, t) + (rand() - 0.5) * 18;
       const lane = laneChoices[Math.floor(rand() * laneChoices.length)];
       let type: RoadHazardType;
-      if (theme.detail === 'moon') {
-        type = i % 2 === 0 ? 'ramp' : 'oil';
-      } else if (theme.detail === 'mars') {
-        type = i % 3 === 0 ? 'ramp' : 'oil';
+      if (theme.detail === 'moon' || theme.detail === 'mars') {
+        type = i % 4 === 3 ? 'oil' : 'ramp';
       } else if (theme.detail === 'ice') {
-        type = i % 3 === 2 ? 'oil' : 'ice';
+        type = i % 4 === 3 ? 'oil' : 'ice';
       } else if (theme.detail === 'desert' || theme.detail === 'mountain') {
-        type = i % 4 === 0 ? 'ramp' : i % 2 === 0 ? 'puddle' : 'oil';
+        type = i % 5 === 4 ? 'oil' : i % 3 === 0 ? 'ramp' : 'puddle';
       } else {
-        type = i % 2 === 0 ? 'puddle' : 'oil';
+        type = i % 5 === 4 ? 'oil' : 'puddle';
       }
       const inFork = z < FORK_ENTRY_Z;
       // Keep gate portals (z = 0) and split nose (z = 60) clear of hazards.
@@ -1299,7 +1395,7 @@ export class RacingGame {
 
   private resetCockpitLook() {
     this.cockpitYaw = 0;
-    this.cockpitPitch = COCKPIT_DEFAULT_PITCH;
+    this.cockpitPitch = this.player?.cockpitDefaultPitch ?? COCKPIT_DEFAULT_PITCH;
     this.cockpitLookOffset = false;
     this.cockpitReturnTimer = 0;
     this.dragging = false;
@@ -1340,11 +1436,12 @@ export class RacingGame {
     this.cockpitReturnTimer += dt;
     if (this.cockpitReturnTimer < COCKPIT_RETURN_DELAY) return;
     const blend = Math.min(1, dt * 5);
+    const targetPitch = this.player?.cockpitDefaultPitch ?? COCKPIT_DEFAULT_PITCH;
     this.cockpitYaw = THREE.MathUtils.lerp(this.cockpitYaw, 0, blend);
-    this.cockpitPitch = THREE.MathUtils.lerp(this.cockpitPitch, COCKPIT_DEFAULT_PITCH, blend);
-    if (Math.abs(this.cockpitYaw) < 0.001 && Math.abs(this.cockpitPitch - COCKPIT_DEFAULT_PITCH) < 0.001) {
+    this.cockpitPitch = THREE.MathUtils.lerp(this.cockpitPitch, targetPitch, blend);
+    if (Math.abs(this.cockpitYaw) < 0.001 && Math.abs(this.cockpitPitch - targetPitch) < 0.001) {
       this.cockpitYaw = 0;
-      this.cockpitPitch = COCKPIT_DEFAULT_PITCH;
+      this.cockpitPitch = targetPitch;
       this.cockpitLookOffset = false;
       this.cockpitReturnTimer = 0;
     }
@@ -1395,6 +1492,9 @@ export class RacingGame {
     offset.applyAxisAngle(yAxis, this.player.heading);
     this.camera.position.copy(position).add(offset);
     this.controls.target.copy(position).add(new THREE.Vector3(0, 1, 0));
+    this.camAppliedOffset.set(0, 0, 0);
+    this.camObstructionScale = 1;
+    this.camCeilingOffset = 0;
     this.controls.update();
   }
 
@@ -1516,12 +1616,9 @@ export class RacingGame {
     if (!this.skidMarkMesh) return;
     const maxSkids = this.skidMarkMatrices.length;
     const matrix = this.skidMarkMatrices[this.skidMarkCursor];
-    const quaternion = new THREE.Quaternion().setFromAxisAngle(yAxis, heading);
-    matrix.compose(
-      new THREE.Vector3(position.x, position.y, position.z),
-      quaternion,
-      new THREE.Vector3(1, 1, 1),
-    );
+    this._skidQuat.setFromAxisAngle(yAxis, heading);
+    this._skidPos.set(position.x, position.y, position.z);
+    matrix.compose(this._skidPos, this._skidQuat, this._skidScale);
     this.skidMarkMesh.setMatrixAt(this.skidMarkCursor, matrix);
     this.skidMarkCursor = (this.skidMarkCursor + 1) % maxSkids;
     this.skidMarkCount = Math.min(maxSkids, this.skidMarkCount + 1);
@@ -1593,6 +1690,8 @@ export class RacingGame {
     // stay exactly where they are while the new landscape becomes the world.
     this.moveTransitionObjects(incoming.position.clone().negate());
     incoming.position.set(0, 0, 0);
+    const md = incoming.userData?.massDriver as { group?: THREE.Group } | undefined;
+    if (md?.group) md.group.userData._wmReady = false;
     // The dynamic objects have just entered the incoming tile's coordinate
     // system; wrap any AI car that crossed the old tile boundary meanwhile.
     this.aiCars.forEach((car, index) => this.wrapAiCar(car, index));
@@ -1630,6 +1729,10 @@ export class RacingGame {
       window.clearTimeout(this.preloadRightTimer);
       this.preloadRightTimer = null;
     }
+    if (this.preloadCleanupTimer !== null) {
+      window.clearTimeout(this.preloadCleanupTimer);
+      this.preloadCleanupTimer = null;
+    }
     this.preloadScheduled = false;
     if (this.preloadedEnvironment) this.disposeEnvironment(this.preloadedEnvironment);
     if (this.preloadedTransitionZone) this.disposeEnvironment(this.preloadedTransitionZone);
@@ -1644,11 +1747,7 @@ export class RacingGame {
   }
 
   private getNextLevelIndex(branch: 'left' | 'right') {
-    if (this.gameMode === 'time_attack') return this.levelIndex;
-    if (branch === 'left') return (this.levelIndex + 1) % LEVELS.length;
-    // Never skip Mars (last biome) when taking the right fork from Moon
-    if (this.levelIndex === LEVELS.length - 2) return LEVELS.length - 1;
-    return (this.levelIndex + 2) % LEVELS.length;
+    return getNextBiomeIndex(this.levelIndex, branch, this.gameMode);
   }
 
   private preloadBranch(branch: 'left' | 'right') {
@@ -1674,6 +1773,8 @@ export class RacingGame {
   private preloadNextLevel() {
     this.clearPreloadedTransition();
     this.preloadBranch('left');
+    // Skip building a duplicate world if both forks lead to the same biome (e.g. Moon -> Mars).
+    if (this.getNextLevelIndex('right') === this.getNextLevelIndex('left')) return;
     // Stagger right-branch preload well apart so gameplay stays silky smooth.
     this.preloadRightTimer = window.setTimeout(() => {
       this.preloadRightTimer = null;
@@ -1806,7 +1907,6 @@ export class RacingGame {
   private advanceLevel(fromGate = true, branch: 'left' | 'right' = 'left') {
     if (this.gameOver || this.finished || this.transitionActive) return;
     const fromTheme = LEVELS[this.levelIndex];
-    const now = performance.now();
 
     // Manual biome skip (N / D-Pad Up): immediately switch to the next landscape at the entry straight
     // so skipping before the fork never strands the player on an unconnected branch.
@@ -1845,7 +1945,7 @@ export class RacingGame {
       this.aiTargetLane = [];
       this.aiGhostTimers = [];
       this.aiGhostVisuals = [];
-      this.aiLapStartMs = [];
+      this.aiLapElapsedMs = [];
       this.aiBestLapMs = [];
       this.aiFinishTimeMs = [];
       this.playerBestLapMs = null;
@@ -1860,15 +1960,14 @@ export class RacingGame {
         this.lap = this.gameMode === 'race' ? 0 : 1;
         this.lapTimes = [];
         this.lastGateTime = '00:00.000';
-        this.lapStart = now;
-        this.gateStart = now;
-        this.runStart = now;
+        this.simLapMs = 0;
+        this.simGateMs = 0;
+        this.simRunMs = 0;
         this.raceCountdown = 2.4;
         this.lastStartLightStep = 4;
         this.racePosition = this.gameMode === 'race' ? RACE_AI_COUNT + 1 : 1;
         this.ghostSamples = [];
         this.ghostRecordTimer = 0;
-        this.timeAttackArmed = true;
         const savedRecord = this.gameMode === 'time_attack' ? loadTimeRecord(this.levelIndex, this.carModelIndex) : null;
         this.bestTimeMs = savedRecord?.bestMs ?? null;
         this.activeGhostTrack =
@@ -1881,82 +1980,49 @@ export class RacingGame {
       return;
     }
 
-    // Time Attack mode stays on the chosen biome, records hot-laps, updates the 3D Ghost,
-    // and seamlessly transitions into the next tile of the same biome (no dead-end teleport).
-    if (this.gameMode === 'time_attack') {
-      if (this.timeAttackArmed) {
-        const lapMs = now - this.lapStart;
-        const lapFormatted = this.formatTime(lapMs / 1000);
-        this.lastGateTime = lapFormatted;
-        this.lapTimes = [...this.lapTimes, lapFormatted].slice(-5);
-        this.lap += 1;
-        this.gateStart = now;
-        if (this.bestTimeMs === null || lapMs < this.bestTimeMs) {
-          this.bestTimeMs = lapMs;
-          this.activeGhostTrack = this.ghostSamples.slice();
-          saveTimeRecord(this.levelIndex, this.carModelIndex, {
-            bestMs: lapMs,
-            ghost: this.activeGhostTrack,
-          });
-          this.onNewBestGhost?.({
-            levelIndex: this.levelIndex,
-            carModelIndex: this.carModelIndex,
-            bestTimeMs: lapMs,
-            ghost: this.activeGhostTrack,
-          });
-          this.notice = `NUOVO RECORD · ${lapFormatted}`;
-          this.noticeTimer = 2.6;
-          this.audio.playEvolutionSound(this.carModelIndex);
-        } else {
-          this.notice = `GIRO COMPLETATO · ${lapFormatted}`;
-          this.noticeTimer = 2.0;
-          this.audio.playGateSound();
-        }
-        this.ghostSamples = [];
-        this.ghostRecordTimer = 0;
-        this.timeAttackArmed = false;
-      }
-    } else {
-      const previousLevel = this.levelIndex;
-      this.levelIndex = this.getNextLevelIndex(branch);
-      const toTheme = LEVELS[this.levelIndex];
-      const wrappedLap = this.levelIndex <= previousLevel;
+    const previousLevel = this.levelIndex;
+    this.levelIndex = this.getNextLevelIndex(branch);
+    const toTheme = LEVELS[this.levelIndex];
+    this.evolutionGatesInLap += 1;
+    // In Evolution mode, require a full 8-biome lap before evolving (prevents right-fork +2 shortcut exploit).
+    const wrappedLap =
+      this.gameMode === 'evolution'
+        ? this.evolutionGatesInLap >= LEVELS.length
+        : this.levelIndex <= previousLevel;
 
+    if (this.gameMode === 'evolution') {
+      const bonus = branch === 'right' ? 3 : 0;
+      const reward = this.gateReward + bonus;
+      this.timeRemaining += reward;
+      this.notice = bonus > 0 ? `+${reward} SEC · BIVIO DESTRO!` : `+${reward} SEC`;
+      this.noticeTimer = 2;
+    } else {
+      this.notice = `PAESAGGIO · ${toTheme.name}`;
+      this.noticeTimer = 2;
+    }
+    this.audio.playGateSound();
+    // Tempo intermedio: passaggio da gate a gate tra due paesaggi.
+    this.lastGateTime = this.formatTime(this.simGateMs / 1000);
+    this.simGateMs = 0;
+    // Un giro equivale al completamento di tutti gli 8 paesaggi.
+    if (wrappedLap) {
+      this.evolutionGatesInLap = 0;
+      this.lapTimes = [...this.lapTimes, this.formatTime(this.simLapMs / 1000)].slice(-5);
+      this.simLapMs = 0;
       if (this.gameMode === 'evolution') {
-        const bonus = branch === 'right' ? 3 : 0;
-        const reward = this.gateReward + bonus;
-        this.timeRemaining += reward;
-        this.notice = bonus > 0 ? `+${reward} SEC · BIVIO DESTRO!` : `+${reward} SEC`;
-        this.noticeTimer = 2;
-      } else {
-        this.notice = `PAESAGGIO · ${toTheme.name}`;
-        this.noticeTimer = 2;
-      }
-      this.audio.playGateSound();
-      // Tempo intermedio: passaggio da gate a gate tra due paesaggi.
-      this.lastGateTime = this.formatTime((now - this.gateStart) / 1000);
-      this.gateStart = now;
-      // Un giro equivale al completamento di tutti i paesaggi.
-      if (wrappedLap) {
-        this.lapTimes = [...this.lapTimes, this.formatTime((now - this.lapStart) / 1000)].slice(-5);
-        this.lapStart = now;
-        if (this.gameMode === 'evolution') {
-          if (this.lap >= CAR_MODELS.length) {
-            // Keep the final landscape visible while the finale plays.
-            this.levelIndex = LEVELS.length - 1;
-            this.startFireworks();
-            return;
-          }
-          this.lap += 1;
-          this.gateReward = this.getGateReward();
-          this.evolveCar();
-        } else {
-          this.lap += 1;
+        if (this.lap >= CAR_MODELS.length) {
+          // Keep the final landscape visible while the finale plays.
+          this.levelIndex = LEVELS.length - 1;
+          this.startFireworks();
+          return;
         }
+        this.lap += 1;
+        this.gateReward = this.getGateReward();
+        this.evolveCar();
+      } else {
+        this.lap += 1;
       }
     }
-
-    const toTheme = LEVELS[this.levelIndex];
 
     // Align the incoming landscape and transition zone directly onto the chosen branch
     // (left = -FORK_MAX_SPREAD, right = +FORK_MAX_SPREAD) so the branch continues
@@ -1973,15 +2039,25 @@ export class RacingGame {
       this.preloadedRightLevelIndex === this.levelIndex &&
       !!this.preloadedRightEnvironment &&
       !!this.preloadedRightTransitionZone;
+    const reuseSharedSingleDest =
+      branch === 'right' &&
+      !usePreloadedRight &&
+      this.preloadedLevelIndex === this.levelIndex &&
+      !!this.preloadedEnvironment &&
+      !!this.preloadedTransitionZone;
     let incoming: THREE.Group;
     let zone: THREE.Group;
-    if (usePreloadedLeft) {
+    if (usePreloadedLeft || reuseSharedSingleDest) {
       incoming = this.preloadedEnvironment!;
       zone = this.preloadedTransitionZone!;
+      incoming.position.x = branchX;
+      zone.position.x = branchX;
       this.preloadedLevelIndex = null;
       this.preloadedEnvironment = null;
       this.preloadedTransitionZone = null;
-      window.setTimeout(() => {
+      if (this.preloadCleanupTimer !== null) window.clearTimeout(this.preloadCleanupTimer);
+      this.preloadCleanupTimer = window.setTimeout(() => {
+        this.preloadCleanupTimer = null;
         if (!this.disposed) this.clearPreloadedTransition();
       }, 160);
     } else if (usePreloadedRight) {
@@ -1990,7 +2066,9 @@ export class RacingGame {
       this.preloadedRightLevelIndex = null;
       this.preloadedRightEnvironment = null;
       this.preloadedRightTransitionZone = null;
-      window.setTimeout(() => {
+      if (this.preloadCleanupTimer !== null) window.clearTimeout(this.preloadCleanupTimer);
+      this.preloadCleanupTimer = window.setTimeout(() => {
+        this.preloadCleanupTimer = null;
         if (!this.disposed) this.clearPreloadedTransition();
       }, 160);
     } else {
@@ -2061,6 +2139,7 @@ export class RacingGame {
   }
 
   restart() {
+    this.runId += 1;
     if (this.transitionActive) this.finishTransition();
     this.clearPreloadedTransition();
     this.particles.forEach((particle) => {
@@ -2071,20 +2150,20 @@ export class RacingGame {
     this.particles = [];
     this.clearSkidMarks();
     this.cameraShake = 0;
-    const now = performance.now();
     const initialLevel = this.gameMode === 'evolution' ? 0 : this.startLevel;
     const initialCar = this.gameMode === 'evolution' ? 0 : this.startCar;
     const prevCarModelIndex = this.carModelIndex;
     this.lap = this.gameMode === 'race' ? 0 : 1;
     this.playerSectorMask = 0;
-    this.lapStart = now;
-    this.gateStart = now;
-    this.runStart = now;
+    this.evolutionGatesInLap = 0;
+    this.simLapMs = 0;
+    this.simGateMs = 0;
+    this.simRunMs = 0;
     this.aiTurboTimers = [];
     this.aiTargetLane = [];
     this.aiGhostTimers = [];
     this.aiGhostVisuals = [];
-    this.aiLapStartMs = [];
+    this.aiLapElapsedMs = [];
     this.aiBestLapMs = [];
     this.aiFinishTimeMs = [];
     this.playerBestLapMs = null;
@@ -2101,7 +2180,6 @@ export class RacingGame {
     this.gameOver = false;
     this.finished = false;
     this.paused = false;
-    this.pauseStartedAt = 0;
     this.notice = '';
     this.noticeTimer = 0;
     this.fireworkTimer = 0;
@@ -2131,7 +2209,6 @@ export class RacingGame {
 
     this.ghostSamples = [];
     this.ghostRecordTimer = 0;
-    this.timeAttackArmed = true;
     this.raceCountdown = this.isCircuitMode() ? 2.4 : 0;
     this.lastStartLightStep = this.isCircuitMode() ? 4 : 0;
     this.racePosition = this.gameMode === 'race' ? RACE_AI_COUNT + 1 : 1;
@@ -2274,15 +2351,58 @@ export class RacingGame {
     this.schedulePreload();
   }
 
+  private readVRControllerInput() {
+    const session = this.renderer.xr.getSession();
+    if (!session) return null;
+    let throttle = 0;
+    let brake = 0;
+    let steer = 0;
+    let handbrake = false;
+    let boost = false;
+    let firePressed = false;
+    let recenterPressed = false;
+
+    for (const source of session.inputSources) {
+      const gp = source.gamepad;
+      if (!gp) continue;
+      if (source.handedness === 'right') {
+        const trigger = gp.buttons[0]?.value ?? 0;
+        if (trigger > 0.06) throttle = Math.max(throttle, clamp(trigger, 0, 1));
+        if (gp.buttons[1]?.pressed || gp.buttons[4]?.pressed) boost = true; // Grip or A -> Boost
+        if (gp.buttons[5]?.pressed) firePressed = true; // B -> Fire missile
+        if (gp.buttons[3]?.pressed) recenterPressed = true; // Right stick click -> Recenter VR
+      } else if (source.handedness === 'left') {
+        const trigger = gp.buttons[0]?.value ?? 0;
+        if (trigger > 0.06) brake = Math.max(brake, clamp(trigger, 0, 1));
+        // Meta Quest Touch thumbstick is axes[2], fallback to axes[0]
+        const rawX = Math.abs(gp.axes[2] ?? 0) > Math.abs(gp.axes[0] ?? 0) ? (gp.axes[2] ?? 0) : (gp.axes[0] ?? 0);
+        if (Math.abs(rawX) > 0.14) steer = -clamp(rawX, -1, 1);
+        if (gp.buttons[1]?.pressed || gp.buttons[4]?.pressed) handbrake = true; // Left grip or X -> Handbrake
+        if (gp.buttons[5]?.pressed || gp.buttons[3]?.pressed) recenterPressed = true; // Y or Left stick click -> Recenter
+      }
+    }
+
+    if (firePressed && !this.prevVrFirePressed && this.started && !this.gameOver && !this.finished) {
+      this.fireMissile();
+    }
+    if (recenterPressed && !this.prevVrRecenterPressed) {
+      this.recenterVR();
+    }
+    this.prevVrFirePressed = firePressed;
+    this.prevVrRecenterPressed = recenterPressed;
+    return { throttle, brake, steer, handbrake, boost };
+  }
+
   private readGamepadInput() {
+    const vrInput = this.renderer.xr.isPresenting ? this.readVRControllerInput() : null;
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     const pad = pads.find((item) => item && item.connected);
-    this.gamepadConnected = !!pad;
+    this.gamepadConnected = !!pad || !!vrInput;
     if (!pad) {
       this.prevPadButtons = [];
       this.padCameraX = 0;
       this.padCameraY = 0;
-      return { throttle: 0, brake: 0, steer: 0, handbrake: false, boost: false };
+      return vrInput ?? { throttle: 0, brake: 0, steer: 0, handbrake: false, boost: false };
     }
 
     const pressed = (idx: number) => !!pad.buttons[idx]?.pressed;
@@ -2318,21 +2438,22 @@ export class RacingGame {
 
     const rt = pad.buttons[7]?.value ?? 0;
     const lt = pad.buttons[6]?.value ?? 0;
-    const throttle = rt > 0.08 ? clamp(rt, 0, 1) : pressed(0) ? 1 : 0;
-    const brake = lt > 0.08 ? clamp(lt, 0, 1) : pressed(1) ? 1 : 0;
-    const handbrake = pressed(2) || pressed(5); // X or RB
-    const boost = pressed(4); // LB
+    const throttle = Math.max(vrInput?.throttle ?? 0, rt > 0.08 ? clamp(rt, 0, 1) : pressed(0) ? 1 : 0);
+    const brake = Math.max(vrInput?.brake ?? 0, lt > 0.08 ? clamp(lt, 0, 1) : pressed(1) ? 1 : 0);
+    const handbrake = (vrInput?.handbrake ?? false) || pressed(2) || pressed(5); // X or RB
+    const boost = (vrInput?.boost ?? false) || pressed(4); // LB
+    const finalSteer = vrInput && Math.abs(vrInput.steer) > 0.01 ? vrInput.steer : steer;
 
     this.prevPadButtons = pad.buttons.map((b) => !!b?.pressed);
-    return { throttle, brake, steer, handbrake, boost };
+    return { throttle, brake, steer: finalSteer, handbrake, boost };
   }
 
   private updateGhost(dt: number) {
-    if (this.gameMode !== 'time_attack' || !this.started || !this.timeAttackArmed) {
+    if (this.gameMode !== 'time_attack' || !this.started || this.raceCountdown > 0) {
       if (this.ghostMesh) this.ghostMesh.visible = false;
       return;
     }
-    const elapsed = (performance.now() - this.lapStart) / 1000;
+    const elapsed = this.simLapMs / 1000;
     this.ghostRecordTimer += dt;
     if (this.ghostRecordTimer >= 0.1 && this.ghostSamples.length < 1800) {
       this.ghostRecordTimer = 0;
@@ -2359,7 +2480,7 @@ export class RacingGame {
     const t = clamp((elapsed - a[0]) / span, 0, 1);
     const gx = THREE.MathUtils.lerp(a[1], b[1], t);
     const gz = THREE.MathUtils.lerp(a[2], b[2], t);
-    const gh = THREE.MathUtils.lerp(a[3], b[3], t);
+    const gh = lerpAngle(a[3], b[3], t);
     this.ghostMesh.visible = true;
     this.ghostMesh.position.set(gx, this.getTrackGroundY(gx, gz), gz);
     this.ghostMesh.rotation.y = gh;
@@ -2674,8 +2795,8 @@ export class RacingGame {
 
     car.group.rotation.y = car.heading;
     const travelHeading = car.heading - car.driftAngle * 0.72;
-    const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(yAxis, travelHeading);
-    car.group.position.addScaledVector(forward, car.speed * dt);
+    this._fwdVec.set(0, 0, -1).applyAxisAngle(yAxis, travelHeading);
+    car.group.position.addScaledVector(this._fwdVec, car.speed * dt);
 
     // Biome crosswind gusts (Desert, Mountain, Antarctica, Mars) perpendicular to car heading.
     if (biome.crosswind > 0 && Math.abs(car.speed) > 6) {
@@ -2871,23 +2992,22 @@ export class RacingGame {
       if (proj.s >= len * 0.3 && proj.s < len * 0.65 && (this.playerSectorMask & 1) === 0) {
         this.playerSectorMask |= 1;
         if ((this.gameMode === 'race' || this.gameMode === 'time_attack') && this.lap >= 1 && this.noticeTimer <= 0) {
-          this.notice = `SETTORE 1 · ${this.formatTime((performance.now() - this.lapStart) / 1000)}`;
+          this.notice = `SETTORE 1 · ${this.formatTime(this.simLapMs / 1000)}`;
           this.noticeTimer = 1.4;
         }
       } else if (proj.s >= len * 0.65 && (this.playerSectorMask & 1) !== 0 && (this.playerSectorMask & 2) === 0) {
         this.playerSectorMask |= 2;
         if ((this.gameMode === 'race' || this.gameMode === 'time_attack') && this.lap >= 1 && this.noticeTimer <= 0) {
-          this.notice = `SETTORE 2 · ${this.formatTime((performance.now() - this.lapStart) / 1000)}`;
+          this.notice = `SETTORE 2 · ${this.formatTime(this.simLapMs / 1000)}`;
           this.noticeTimer = 1.4;
         }
       }
       if (this.prevCircuitS > len * 0.72 && proj.s < len * 0.28) {
-        const now = performance.now();
         if (this.gameMode === 'race' && this.lap === 0) {
           this.lap = 1;
           this.playerSectorMask = 0;
-          this.lapStart = now;
-          this.gateStart = now;
+          this.simLapMs = 0;
+          this.simGateMs = 0;
           this.prevCircuitS = proj.s;
           car.wheels.forEach((wheel) => {
             wheel.rotation.x += car.speed * dt * 2;
@@ -2896,67 +3016,68 @@ export class RacingGame {
         }
         if (this.playerSectorMask === 3) {
           this.playerSectorMask = 0;
-        const lapMs = now - this.lapStart;
-        const lapFormatted = this.formatTime(lapMs / 1000);
-        this.lastGateTime = lapFormatted;
-        this.lapTimes = [...this.lapTimes, lapFormatted].slice(-5);
-        this.lap += 1;
-        this.lapStart = now;
-        this.gateStart = now;
-        if (this.gameMode === 'race') {
-          if (this.playerBestLapMs === null || lapMs < this.playerBestLapMs) {
-            this.playerBestLapMs = lapMs;
-          }
-          if (this.fastestLapMs === null || lapMs < this.fastestLapMs) {
-            this.fastestLapMs = lapMs;
-            this.fastestLapHolder = 'TU';
-          }
-          if (this.lap > this.raceTotalLaps) {
-            this.racePosition = this.computeRacePosition();
-            this.lap = this.raceTotalLaps;
-            this.finished = true;
-            this.raceStandingsCache = this.computeRaceStandings(now);
-            this.player.speed = 0;
-            this.aiCars.forEach((ai) => { ai.speed = 0; });
-            if (this.racePosition <= 3) {
-              this.fireworkTimer = 0;
-              this.fireworkCount = 0;
-              this.spawnFirework();
-              this.fireworkCount = 1;
-              this.audio.playFireworkSound();
-            } else {
-              this.audio.playGateSound();
+          const lapMs = this.simLapMs;
+          const lapFormatted = this.formatTime(lapMs / 1000);
+          this.lastGateTime = lapFormatted;
+          this.lapTimes = [...this.lapTimes, lapFormatted].slice(-5);
+          this.lap += 1;
+          this.simLapMs = 0;
+          this.simGateMs = 0;
+          if (this.gameMode === 'race') {
+            if (this.playerBestLapMs === null || lapMs < this.playerBestLapMs) {
+              this.playerBestLapMs = lapMs;
             }
-            this.emitHud(true);
-            return;
+            if (this.fastestLapMs === null || lapMs < this.fastestLapMs) {
+              this.fastestLapMs = lapMs;
+              this.fastestLapHolder = 'TU';
+            }
+            if (this.lap > this.raceTotalLaps) {
+              this.racePosition = this.computeRacePosition();
+              this.lap = this.raceTotalLaps;
+              this.finished = true;
+              this.frozenRunTimeMs = Math.max(0, Math.round(this.simRunMs));
+              this.raceStandingsCache = this.computeRaceStandings(this.simRunMs);
+              this.player.speed = 0;
+              this.aiCars.forEach((ai) => { ai.speed = 0; });
+              if (this.racePosition <= 3) {
+                this.fireworkTimer = 0;
+                this.fireworkCount = 0;
+                this.spawnFirework();
+                this.fireworkCount = 1;
+                this.audio.playFireworkSound();
+              } else {
+                this.audio.playGateSound();
+              }
+              this.emitHud(true);
+              return;
+            }
+            this.notice = `GIRO ${this.lap}/${this.raceTotalLaps} · ${lapFormatted}`;
+            this.noticeTimer = 2.0;
+            this.audio.playGateSound();
+          } else if (this.bestTimeMs === null || lapMs < this.bestTimeMs) {
+            this.bestTimeMs = lapMs;
+            this.activeGhostTrack = this.ghostSamples.slice();
+            saveTimeRecord(this.levelIndex, this.carModelIndex, {
+              bestMs: lapMs,
+              ghost: this.activeGhostTrack,
+            });
+            this.onNewBestGhost?.({
+              levelIndex: this.levelIndex,
+              carModelIndex: this.carModelIndex,
+              bestTimeMs: lapMs,
+              ghost: this.activeGhostTrack,
+            });
+            this.notice = `NUOVO RECORD · ${lapFormatted}`;
+            this.noticeTimer = 2.6;
+            this.audio.playEvolutionSound(this.carModelIndex);
+          } else {
+            this.notice = `GIRO COMPLETATO · ${lapFormatted}`;
+            this.noticeTimer = 2.0;
+            this.audio.playGateSound();
           }
-          this.notice = `GIRO ${this.lap}/${this.raceTotalLaps} · ${lapFormatted}`;
-          this.noticeTimer = 2.0;
-          this.audio.playGateSound();
-        } else if (this.bestTimeMs === null || lapMs < this.bestTimeMs) {
-          this.bestTimeMs = lapMs;
-          this.activeGhostTrack = this.ghostSamples.slice();
-          saveTimeRecord(this.levelIndex, this.carModelIndex, {
-            bestMs: lapMs,
-            ghost: this.activeGhostTrack,
-          });
-          this.onNewBestGhost?.({
-            levelIndex: this.levelIndex,
-            carModelIndex: this.carModelIndex,
-            bestTimeMs: lapMs,
-            ghost: this.activeGhostTrack,
-          });
-          this.notice = `NUOVO RECORD · ${lapFormatted}`;
-          this.noticeTimer = 2.6;
-          this.audio.playEvolutionSound(this.carModelIndex);
-        } else {
-          this.notice = `GIRO COMPLETATO · ${lapFormatted}`;
-          this.noticeTimer = 2.0;
-          this.audio.playGateSound();
-        }
-        this.ghostSamples = [];
-        this.ghostRecordTimer = 0;
-        this.emitHud(true);
+          this.ghostSamples = [];
+          this.ghostRecordTimer = 0;
+          this.emitHud(true);
         } else {
           this.playerSectorMask = 0;
         }
@@ -2966,21 +3087,6 @@ export class RacingGame {
         wheel.rotation.x += car.speed * dt * 2;
       });
       return;
-    }
-
-    // In Time Attack mode, arm the hot-lap timer & ghost recording when crossing z = 720
-    // after a seamless transition so every timed lap has the exact same 720m distance.
-    if (
-      this.gameMode === 'time_attack' &&
-      !this.timeAttackArmed &&
-      !this.transitionActive &&
-      this.previousPlayerZ > 720 &&
-      car.group.position.z <= 720
-    ) {
-      this.timeAttackArmed = true;
-      this.lapStart = performance.now();
-      this.ghostSamples = [];
-      this.ghostRecordTimer = 0;
     }
 
     // While a transition is active the car must be allowed to drive past the
@@ -3057,129 +3163,55 @@ export class RacingGame {
   private computeRacePosition() {
     if (this.gameMode !== 'race' || !this.activeCircuit) return 1;
     if (this.finished) return this.racePosition;
-    const len = this.activeCircuit.totalLength;
-    const playerProg = (this.lap - 1) * len + this.prevCircuitS;
-    let rank = 1;
-    for (let i = 0; i < this.aiCars.length; i += 1) {
-      const aiFin = this.aiFinishTimeMs[i] ?? null;
-      if (aiFin !== null) {
-        rank += 1;
-        continue;
-      }
-      const aiProg = (this.aiCircuitLap[i] ?? 0) * len + (this.aiCircuitS[i] ?? 0);
-      if (aiProg > playerProg) rank += 1;
-    }
-    this.racePosition = rank;
-    return rank;
+    this.racePosition = computeRacePosition({
+      playerLap: this.lap,
+      playerS: this.prevCircuitS,
+      totalLength: this.activeCircuit.totalLength,
+      aiCount: this.aiCars.length,
+      aiLaps: this.aiCircuitLap,
+      aiS: this.aiCircuitS,
+      aiFinishTimeMs: this.aiFinishTimeMs,
+    });
+    return this.racePosition;
   }
 
   private computeRaceGaps(): { gapAhead: string | null; gapBehind: string | null } {
     if (this.gameMode !== 'race' || !this.activeCircuit || this.raceCountdown > 0 || this.lap === 0) {
       return { gapAhead: null, gapBehind: null };
     }
-    const len = this.activeCircuit.totalLength;
-    const playerProg = (this.lap - 1) * len + this.prevCircuitS;
-    let minAheadDist = Infinity;
-    let minBehindDist = Infinity;
-    for (let i = 0; i < this.aiCars.length; i += 1) {
-      const aiProg = (this.aiCircuitLap[i] ?? 0) * len + (this.aiCircuitS[i] ?? 0);
-      const diff = aiProg - playerProg;
-      if (diff > 0.5 && diff < minAheadDist) {
-        minAheadDist = diff;
-      } else if (diff < -0.5 && -diff < minBehindDist) {
-        minBehindDist = -diff;
-      }
-    }
-    const refSpeed = Math.max(20, this.player.speed);
-    const fmt = (dist: number, sign: '+' | '-') => {
-      const sec = dist / refSpeed;
-      return sec >= 60 ? `${sign}${(sec / 60).toFixed(1)}m` : `${sign}${sec.toFixed(1)}s`;
-    };
-    return {
-      gapAhead: Number.isFinite(minAheadDist) ? fmt(minAheadDist, '+') : null,
-      gapBehind: Number.isFinite(minBehindDist) ? fmt(minBehindDist, '-') : null,
-    };
+    return computeRaceGaps({
+      playerLap: this.lap,
+      playerS: this.prevCircuitS,
+      playerSpeedMps: this.player.speed,
+      totalLength: this.activeCircuit.totalLength,
+      aiCount: this.aiCars.length,
+      aiLaps: this.aiCircuitLap,
+      aiS: this.aiCircuitS,
+    });
   }
 
-  private computeRaceStandings(nowMs: number): RaceStandingEntry[] {
+  private computeRaceStandings(elapsedRunMs: number): RaceStandingEntry[] {
     if (!this.activeCircuit) return [];
-    const len = this.activeCircuit.totalLength;
-    const totalRaceDist = this.raceTotalLaps * len;
-    const playerTimeMs = Math.max(0, Math.round(nowMs - this.runStart));
-    const refSpeed = Math.max(28, (CAR_MODELS[this.carModelIndex].maxSpeed / 3.6) * 0.85);
-
-    interface RawEntry {
-      name: string;
-      isPlayer: boolean;
-      finished: boolean;
-      totalTimeMs: number | null;
-      progress: number;
-      bestLapMs: number | null;
-    }
-
-    const entries: RawEntry[] = [
-      {
-        name: 'TU',
-        isPlayer: true,
-        finished: this.finished,
-        totalTimeMs: this.finished ? playerTimeMs : null,
-        progress: this.finished ? totalRaceDist : (this.lap - 1) * len + this.prevCircuitS,
-        bestLapMs: this.playerBestLapMs,
-      },
-    ];
-
-    for (let i = 0; i < this.aiCars.length; i += 1) {
-      const aiFin = this.aiFinishTimeMs[i] ?? null;
-      const aiProg = (this.aiCircuitLap[i] ?? 0) * len + (this.aiCircuitS[i] ?? 0);
-      const estTotalMs =
-        aiFin !== null
-          ? Math.round(aiFin)
-          : Math.round(playerTimeMs + ((totalRaceDist - aiProg) / refSpeed) * 1000);
-      entries.push({
-        name: AI_DRIVER_NAMES[i % AI_DRIVER_NAMES.length],
-        isPlayer: false,
-        finished: aiFin !== null,
-        totalTimeMs: estTotalMs,
-        progress: aiFin !== null ? totalRaceDist : aiProg,
-        bestLapMs: this.aiBestLapMs[i] ?? null,
-      });
-    }
-
-    entries.sort((a, b) => {
-      if (a.finished && b.finished) {
-        return (a.totalTimeMs ?? 0) - (b.totalTimeMs ?? 0);
-      }
-      if (a.finished !== b.finished) return a.finished ? -1 : 1;
-      return b.progress - a.progress;
+    return computeRaceStandings({
+      totalLength: this.activeCircuit.totalLength,
+      raceTotalLaps: this.raceTotalLaps,
+      elapsedRunMs,
+      carModelIndex: this.carModelIndex,
+      playerFinished: this.finished,
+      playerLap: this.lap,
+      playerS: this.prevCircuitS,
+      playerBestLapMs: this.playerBestLapMs,
+      aiCount: this.aiCars.length,
+      aiLaps: this.aiCircuitLap,
+      aiS: this.aiCircuitS,
+      aiBestLapMs: this.aiBestLapMs,
+      aiFinishTimeMs: this.aiFinishTimeMs,
     });
-
-    const leaderMs = entries[0]?.totalTimeMs ?? 0;
-    return entries.map((entry, idx) => ({
-      name: entry.name,
-      isPlayer: entry.isPlayer,
-      position: idx + 1,
-      totalTimeMs: entry.totalTimeMs,
-      gapMs: idx === 0 || entry.totalTimeMs === null ? 0 : Math.max(0, entry.totalTimeMs - leaderMs),
-      bestLapMs: entry.bestLapMs,
-      points: F1_POINTS[idx] ?? 0,
-    }));
   }
 
   private computeSharpTurn(): 'left' | 'right' | null {
-    if (!this.activeCircuit || !this.started || this.raceCountdown > 0 || this.player.speed < 14) return null;
-    const samples = this.activeCircuit.samples;
-    const count = samples.length;
-    const len = this.activeCircuit.totalLength;
-    const stepLen = len / count;
-    const startIdx = Math.floor((this.prevCircuitS / len) * count);
-    const lookStart = Math.round(35 / stepLen);
-    const lookEnd = Math.round(88 / stepLen);
-    let sum = 0;
-    for (let k = lookStart; k <= lookEnd; k += 1) {
-      sum += samples[(startIdx + k) % count].curvature;
-    }
-    if (Math.abs(sum) < 0.24) return null;
-    return sum < 0 ? 'left' : 'right';
+    if (!this.activeCircuit || !this.started || this.raceCountdown > 0) return null;
+    return computeUpcomingSharpTurn(this.activeCircuit, this.prevCircuitS, this.player.speed);
   }
 
   private updateAi(car: RaceCar, index: number, dt: number) {
@@ -3283,20 +3315,21 @@ export class RacingGame {
         car.lane += clamp(laneDiff, -maxLaneStep, maxLaneStep);
       }
       const laneVel = (car.lane - prevLane) / Math.max(dt, 0.001);
+      if (this.gameMode === 'race') {
+        this.aiLapElapsedMs[index] = (this.aiLapElapsedMs[index] ?? 0) + dt * 1000;
+      }
       const prevS = this.aiCircuitS[index] ?? 0;
       const nextRaw = prevS + car.speed * dt;
       if (nextRaw >= len) {
         const nextLap = (this.aiCircuitLap[index] ?? 0) + 1;
         this.aiCircuitLap[index] = nextLap;
         if (this.gameMode === 'race') {
-          const now = performance.now();
           if (nextLap === 0) {
             // Crossed start line to begin Lap 1
-            this.aiLapStartMs[index] = now;
+            this.aiLapElapsedMs[index] = 0;
           } else if (nextLap >= 1) {
-            const lapStart = this.aiLapStartMs[index] ?? this.runStart;
-            const aiLapMs = now - lapStart;
-            this.aiLapStartMs[index] = now;
+            const aiLapMs = this.aiLapElapsedMs[index] ?? this.simRunMs;
+            this.aiLapElapsedMs[index] = 0;
             if (aiLapMs > 3000) {
               const prevBest = this.aiBestLapMs[index] ?? null;
               if (prevBest === null || aiLapMs < prevBest) {
@@ -3308,7 +3341,7 @@ export class RacingGame {
               }
             }
             if (nextLap >= this.raceTotalLaps && (this.aiFinishTimeMs[index] ?? null) === null) {
-              this.aiFinishTimeMs[index] = now - this.runStart;
+              this.aiFinishTimeMs[index] = this.simRunMs;
             }
           }
         }
@@ -3444,8 +3477,8 @@ export class RacingGame {
 
     // While spinning, keep momentum sliding along road direction so car spins on the highway instead of veering sideways off-map
     const travelHeading = spinning ? targetHeading : car.heading;
-    const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(yAxis, travelHeading);
-    car.group.position.addScaledVector(forward, car.speed * dt);
+    this._fwdVec.set(0, 0, -1).applyAxisAngle(yAxis, travelHeading);
+    car.group.position.addScaledVector(this._fwdVec, car.speed * dt);
     if (!this.transitionActive) this.wrapAiCar(car, index);
     this.alignCarToGround(car, dt);
     car.wheels.forEach((wheel) => {
@@ -3460,6 +3493,12 @@ export class RacingGame {
     });
     for (const effect of this.atmosphereEffects) {
       if (!activeEnvironments.has(effect.environment)) continue;
+      // Hide outdoor wind/sand/snow particles while inside an enclosed tunnel (e.g. Great Pyramid)!
+      if (this.tunnelDarkness > 0.15) {
+        effect.points.visible = false;
+        continue;
+      }
+      effect.points.visible = true;
       effect.environment.updateWorldMatrix(true, false);
       const center = effect.environment.worldToLocal(this.player.group.position.clone());
       const positions = effect.positions;
@@ -3565,8 +3604,8 @@ export class RacingGame {
     for (const hazard of this.roadHazards) {
       if (!activeEnvironments.has(hazard.environment)) continue;
       hazard.environment.updateWorldMatrix(true, false);
-      const current = hazard.environment.worldToLocal(car.group.position.clone());
-      const previous = hazard.environment.worldToLocal(this.previousPlayerPosition.clone());
+      const current = hazard.environment.worldToLocal(this._hazardCurrVec.copy(car.group.position));
+      const previous = hazard.environment.worldToLocal(this._hazardPrevVec.copy(this.previousPlayerPosition));
       const hazardPosition = hazard.group.position;
       const distance = distanceToSegment(
         hazardPosition.x,
@@ -3661,8 +3700,8 @@ export class RacingGame {
 
       for (const hazard of this.roadHazards) {
         if (!activeEnvironments.has(hazard.environment)) continue;
-        const aiCurr = hazard.environment.worldToLocal(aiCar.group.position.clone());
-        const aiPrev = hazard.environment.worldToLocal(aiPrevWorld.clone());
+        const aiCurr = hazard.environment.worldToLocal(this._hazardCurrVec.copy(aiCar.group.position));
+        const aiPrev = hazard.environment.worldToLocal(this._hazardPrevVec.copy(aiPrevWorld));
         const hp = hazard.group.position;
         // Quick Z reject before segment distance
         if (Math.abs(aiCurr.z - hp.z) > 20 && Math.abs(aiPrev.z - hp.z) > 20) continue;
@@ -3999,6 +4038,27 @@ export class RacingGame {
       (speedRatio > 0.78 ? (speedRatio - 0.78) * 0.065 : 0);
     const shakeStrength = (this.cameraShake * this.cameraShake * 0.35 + ambientShake) * (this.mode === 'cockpit' ? 0.45 : 1);
 
+    if (this.renderer.xr.isPresenting) {
+      // Always keep cockpit interior visible while in VR!
+      if (this.player) {
+        if (!this.player.cockpit.visible) this.player.cockpit.visible = true;
+        if (this.player.exterior.visible) this.player.exterior.visible = false;
+        if (this.mode !== 'cockpit') this.mode = 'cockpit';
+      }
+      // VR Seated Cockpit Mode: lock vrRig to driver eye with strong anti-nausea Lock-to-Horizon stabilization!
+      this.player.group.updateMatrixWorld(true);
+      const worldEye = this.player.group.localToWorld(this.player.cockpitEye.clone());
+      const carEuler = new THREE.Euler().setFromQuaternion(this.player.group.quaternion, 'YXZ');
+      const vrQuat = new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(carEuler.x * 0.25, carEuler.y, carEuler.z * 0.25, 'YXZ'),
+      );
+      this.vrRig.position.copy(worldEye).add(this.vrHeadOffset.clone().applyQuaternion(vrQuat));
+      this.vrRig.quaternion.copy(vrQuat);
+      this.vrRig.updateMatrixWorld(true);
+      this.lightingRig.skyMesh.position.copy(this.vrRig.position);
+      return;
+    }
+
     if (this.mode === 'cockpit') {
       if (this.padCameraX !== 0 || this.padCameraY !== 0) {
         this.cockpitYaw = clamp(this.cockpitYaw + this.padCameraX * dt * 2.4, -Math.PI * 0.9, Math.PI * 0.9);
@@ -4009,53 +4069,118 @@ export class RacingGame {
         this.updateCockpitLook(dt);
       }
       this.player.group.updateMatrixWorld(true);
-      const cockpitPosition = this.player.group.localToWorld(this.player.cockpitEye.clone());
+      const cockpitPosition = this.player.group.localToWorld(this._camEyeVec.copy(this.player.cockpitEye));
       if (shakeStrength > 0.001) {
         cockpitPosition.x += Math.sin(this.worldTime * 47) * shakeStrength;
         cockpitPosition.y += Math.cos(this.worldTime * 59) * shakeStrength * 0.7;
       }
       this.camera.position.copy(cockpitPosition);
+      // Partial Lock-to-Horizon stabilization (~45% pitch/roll damping) so crests & bumps feel natural without staring at the sky!
+      this._camEuler.setFromQuaternion(this.player.group.quaternion, 'YXZ');
+      this._camEuler.set(this._camEuler.x * 0.55, this._camEuler.y, this._camEuler.z * 0.65, 'YXZ');
+      this._camQuat.setFromEuler(this._camEuler);
       const cosPitch = Math.cos(this.cockpitPitch);
-      const direction = new THREE.Vector3(
-        Math.sin(this.cockpitYaw) * cosPitch,
-        Math.sin(this.cockpitPitch),
-        -Math.cos(this.cockpitYaw) * cosPitch,
-      ).applyQuaternion(this.player.group.quaternion);
-      this.camera.up.copy(new THREE.Vector3(0, 1, 0).applyQuaternion(this.player.group.quaternion));
-      this.camera.lookAt(cockpitPosition.clone().add(direction));
+      this._camDirVec
+        .set(
+          Math.sin(this.cockpitYaw) * cosPitch,
+          Math.sin(this.cockpitPitch),
+          -Math.cos(this.cockpitYaw) * cosPitch,
+        )
+        .applyQuaternion(this._camQuat);
+      this.camera.up.copy(this._camUpVec.set(0, 1, 0).applyQuaternion(this._camQuat));
+      this.camera.lookAt(this._camLookVec.copy(cockpitPosition).add(this._camDirVec));
       return;
     }
-    const target = this.player.group.position.clone().add(new THREE.Vector3(0, 1, 0));
-    const delta = target.clone().sub(this.controls.target);
-    this.camera.position.add(delta);
+    // Undo only the temporary wall/ceiling avoidance offset from the previous frame so OrbitControls zoom & drag work 100% freely!
+    if (this.camAppliedOffset.lengthSq() > 0) {
+      this.camera.position.sub(this.camAppliedOffset);
+      this.camAppliedOffset.set(0, 0, 0);
+    }
+    const target = this._camTargetVec.copy(this.player.group.position);
+    target.y += 1;
+    this._camDeltaVec.copy(target).sub(this.controls.target);
+    this.camera.position.add(this._camDeltaVec);
     this.controls.target.copy(target);
     if (this.padCameraX !== 0 || this.padCameraY !== 0) {
       // Right stick smoothly orbits the camera around the car in Chase/Orbit modes.
-      const offset = this.camera.position.clone().sub(this.controls.target);
-      const spherical = new THREE.Spherical().setFromVector3(offset);
-      spherical.theta -= this.padCameraX * dt * 2.4;
-      spherical.phi = clamp(spherical.phi + this.padCameraY * dt * 1.5, 0.16, Math.PI / 2.08);
+      this._camOffsetVec.copy(this.camera.position).sub(this.controls.target);
+      this._camSpherical.setFromVector3(this._camOffsetVec);
+      this._camSpherical.theta -= this.padCameraX * dt * 2.4;
+      this._camSpherical.phi = clamp(this._camSpherical.phi + this.padCameraY * dt * 1.5, 0.16, Math.PI / 2.08);
       this.camera.position
         .copy(this.controls.target)
-        .add(new THREE.Vector3().setFromSpherical(spherical));
+        .add(this._camOffsetVec.setFromSpherical(this._camSpherical));
     } else if (this.mode === 'chase') {
       // Follow travel direction slightly lagging behind nose angle so drifts
       // show the car sliding sideways through corners.
       const chaseHeading = this.player.heading - this.player.driftAngle * 0.45;
-      const offset = this.camera.position.clone().sub(this.controls.target);
-      const spherical = new THREE.Spherical().setFromVector3(offset);
-      let dTheta = chaseHeading - spherical.theta;
+      this._camOffsetVec.copy(this.camera.position).sub(this.controls.target);
+      this._camSpherical.setFromVector3(this._camOffsetVec);
+      let dTheta = chaseHeading - this._camSpherical.theta;
       dTheta = Math.atan2(Math.sin(dTheta), Math.cos(dTheta));
-      spherical.theta += dTheta * Math.min(1, dt * 6);
+      this._camSpherical.theta += dTheta * Math.min(1, dt * 6);
       this.camera.position
         .copy(this.controls.target)
-        .add(new THREE.Vector3().setFromSpherical(spherical));
+        .add(this._camOffsetVec.setFromSpherical(this._camSpherical));
     }
     this.controls.update();
+    const unobstructedPos = this._camUnobstructedVec.copy(this.camera.position);
+
+    // Spring-arm camera obstruction avoidance: slide camera cleanly in front of any wall/column!
+    const clearT = findCameraClearFraction(
+      [this.environment, this.outgoingEnvironment, this.incomingEnvironment],
+      target,
+      unobstructedPos,
+      1.05,
+    );
+    const armRate = clearT < this.camObstructionScale ? 18 : 4.5;
+    this.camObstructionScale = THREE.MathUtils.lerp(
+      this.camObstructionScale,
+      clearT,
+      Math.min(1, dt * armRate),
+    );
+    if (this.camObstructionScale < 0.999) {
+      this.camera.position.lerpVectors(target, unobstructedPos, this.camObstructionScale);
+    }
+    // Universal ceiling / bridge / arch / tunnel-portal camera clearance: duck smoothly under any overhead structure!
+    let safeCeilingY = findCameraClearCeilingY(
+      [this.environment, this.outgoingEnvironment, this.incomingEnvironment],
+      target,
+      this.camera.position,
+      3.0,
+    );
+    if (this.tunnelDarkness > 0.05) {
+      safeCeilingY = Math.min(safeCeilingY, target.y + 5.2);
+    }
+    const minAllowedCamY = target.y + 1.15;
+    let desiredDrop = 0;
+    if (safeCeilingY < this.camera.position.y) {
+      const clampedY = Math.max(minAllowedCamY, safeCeilingY);
+      desiredDrop = Math.max(0, this.camera.position.y - clampedY);
+    }
+    const ceilRate = desiredDrop > this.camCeilingOffset ? 18 : 4.5;
+    this.camCeilingOffset = THREE.MathUtils.lerp(
+      this.camCeilingOffset,
+      desiredDrop,
+      Math.min(1, dt * ceilRate),
+    );
+    if (this.camCeilingOffset > 0.01) {
+      this.camera.position.y = Math.max(minAllowedCamY, this.camera.position.y - this.camCeilingOffset);
+    }
+    this.camAppliedOffset.copy(this.camera.position).sub(unobstructedPos);
+    if (this.camObstructionScale < 0.999 || this.camCeilingOffset > 0.01) {
+      this.camera.lookAt(target);
+    }
     if (shakeStrength > 0.001) {
       this.camera.position.x += Math.sin(this.worldTime * 43) * shakeStrength;
       this.camera.position.y += Math.cos(this.worldTime * 53) * shakeStrength * 0.7;
     }
+  }
+
+  setSoundEnabled(enabled: boolean) {
+    const next = this.audio.setSoundEnabled(enabled);
+    saveUserSettings({ sound: next });
+    this.emitHud(true);
   }
 
   toggleSound() {
@@ -4150,20 +4275,11 @@ export class RacingGame {
   }
 
   private formatTime(seconds: number) {
-    const minutes = Math.floor(seconds / 60).toString().padStart(2, '0');
-    const secs = Math.floor(seconds % 60).toString().padStart(2, '0');
-    const millis = Math.floor((seconds % 1) * 1000).toString().padStart(3, '0');
-    return `${minutes}:${secs}.${millis}`;
+    return formatRaceTime(seconds);
   }
 
   private computeGear() {
-    const rawSpeed = this.player.speed;
-    if (rawSpeed < -0.5) return 'R';
-    const kmh = Math.abs(rawSpeed) * 3.6;
-    if (kmh < 2) return 'N';
-    const totalGears = this.carModelIndex === 5 ? 8 : this.carModelIndex === 4 ? 6 : 5;
-    const ratio = clamp(kmh / Math.max(1, this.playerMaxSpeed), 0, 0.999);
-    return String(Math.min(totalGears, Math.floor(ratio * totalGears) + 1));
+    return computeVehicleGear(this.player.speed, this.playerMaxSpeed, this.carModelIndex);
   }
 
   private updateCockpitDashboard(dt: number) {
@@ -4234,7 +4350,7 @@ export class RacingGame {
       context.fillStyle = this.timeRemaining <= 10 ? '#ff5a36' : '#f7f7f2';
       context.fillText(`T ${mins}:${secs}`, 34, h - 44);
     } else {
-      const elapsedSec = Math.max(0, (performance.now() - this.lapStart) / 1000);
+      const elapsedSec = Math.max(0, this.simLapMs / 1000);
       const mins = Math.floor(elapsedSec / 60).toString().padStart(2, '0');
       const secs = Math.floor(elapsedSec % 60).toString().padStart(2, '0');
       const tenths = Math.floor((elapsedSec % 1) * 10);
@@ -4270,6 +4386,13 @@ export class RacingGame {
       context.font = 'bold 22px Arial';
       context.textAlign = 'center';
       context.fillText('DRIFT', w - 89, h - 44);
+    } else if (this.gameMode === 'race') {
+      const pos = this.computeRacePosition();
+      context.fillStyle = '#ffd166';
+      context.font = 'bold 22px monospace';
+      context.textAlign = 'right';
+      const mTxt = this.missileAmmo > 0 ? ` M×${this.missileAmmo}` : '';
+      context.fillText(`P${pos}/${RACE_AI_COUNT + 1} · G${Math.max(1, this.lap)}/${this.raceTotalLaps}${mTxt}`, w - 28, h - 44);
     } else {
       context.fillStyle = '#9eabb2';
       context.font = 'bold 20px Arial';
@@ -4277,7 +4400,7 @@ export class RacingGame {
       context.fillText(LEVELS[this.levelIndex].name.slice(0, 14), w - 32, h - 44);
     }
 
-    if (this.carModelIndex >= 3) {
+    if (this.carModelIndex >= 3 || this.vrActive) {
       context.fillStyle = '#18242e';
       context.fillRect(20, h - 18, w - 40, 8);
       context.fillStyle = this.boostActive ? '#ff5a36' : '#5ce1e6';
@@ -4378,13 +4501,14 @@ export class RacingGame {
       zPos > 0 &&
       zPos < 145;
     if ((this.finished || this.gameOver) && this.frozenRunTimeMs === null) {
-      this.frozenRunTimeMs = Math.max(0, Math.round(performance.now() - this.runStart));
+      this.frozenRunTimeMs = Math.max(0, Math.round(this.simRunMs));
     }
-    const effectiveRunMs = this.frozenRunTimeMs ?? Math.max(0, Math.round(performance.now() - this.runStart));
+    const effectiveRunMs = this.frozenRunTimeMs ?? Math.max(0, Math.round(this.simRunMs));
     const position = this.gameMode === 'race' ? this.computeRacePosition() : 1;
     const lightStep = this.raceCountdown > 0 ? Math.ceil(this.raceCountdown / 0.8) : 0;
     const { gapAhead, gapBehind } = this.computeRaceGaps();
     this.onHud({
+      runId: this.runId,
       started: this.started,
       paused: this.paused,
       gameMode: this.gameMode,
@@ -4399,14 +4523,16 @@ export class RacingGame {
       time:
         this.finished || this.gameOver
           ? this.lastGateTime
-          : this.raceCountdown > 0 || (this.gameMode === 'time_attack' && !this.timeAttackArmed)
+          : this.raceCountdown > 0
             ? '00:00.000'
-            : this.formatTime((performance.now() - this.lapStart) / 1000),
+            : this.formatTime(this.simLapMs / 1000),
       collision: this.collisionTimer > 0,
       mode: this.mode,
       sound: this.audio.soundOn,
       musicTrack: this.audio.getMusicTrack(),
       gamepadConnected: this.gamepadConnected,
+      vrSupported: this.vrSupported,
+      vrActive: this.vrActive,
       level: this.levelIndex + 1,
       levelName: currentTheme.name,
       biomeEffect: currentTheme.physics.label,
@@ -4471,6 +4597,7 @@ export class RacingGame {
     if (this.noticeTimer === 0 && !this.gameOver && !this.finished) this.notice = '';
 
     if (this.paused) {
+      this.physicsStep.reset();
       // Still poll gamepad Start/A/B while paused so controller can resume or return to menu.
       this.audio.update({
         started: false,
@@ -4487,6 +4614,7 @@ export class RacingGame {
         urgentCountdown: false,
         gameOverOrFinished: true,
       });
+      this.audio.updateProximityAmbience({}, LEVELS[this.levelIndex].detail, this.mode === 'cockpit');
       this.renderFrame();
       return;
     }
@@ -4519,10 +4647,10 @@ export class RacingGame {
           if (step > 0) {
             this.audio.playCountdownTick(step);
           } else {
-            const goNow = performance.now();
-            this.lapStart = goNow;
-            this.gateStart = goNow;
-            this.runStart = goNow;
+            this.simLapMs = 0;
+            this.simGateMs = 0;
+            this.simRunMs = 0;
+            this.aiLapElapsedMs = [];
             if (this.gameMode === 'race' && this.lastThrottleActive) {
               this.turboTimer = Math.max(this.turboTimer, 1.5);
               this.player.speed = Math.max(this.player.speed, 22);
@@ -4538,27 +4666,37 @@ export class RacingGame {
           this.emitHud(true);
         }
       }
-      // The player keeps full control during a landscape transition.
-      this.updatePlayer(dt);
-      this.handleEnvironmentCollisions();
-      this.updateGhost(dt);
-      const px = this.player.group.position.x;
-      const pz = this.player.group.position.z;
-      const lowQuality = this.qualityTier === 'low';
-      this.aiCars.forEach((car, index) => {
-        this.updateAi(car, index, dt);
-        if (lowQuality) {
-          const dx = car.group.position.x - px;
-          const dz = car.group.position.z - pz;
-          car.group.visible = dx * dx + dz * dz < 170 * 170;
-        } else if (!car.group.visible) {
-          car.group.visible = true;
+      // Fixed-timestep (60 Hz) physics, AI, collisions, hazards & combat for framerate independence.
+      this.physicsStep.advance(dt, (fixedDt) => {
+        if (this.gameOver || this.finished) return;
+        if (this.raceCountdown <= 0 && this.earthWarpTimer === 0) {
+          const dtMs = fixedDt * 1000;
+          this.simRunMs += dtMs;
+          this.simLapMs += dtMs;
+          this.simGateMs += dtMs;
         }
+        this.updatePlayer(fixedDt);
+        this.handleEnvironmentCollisions();
+        this.updateGhost(fixedDt);
+        const px = this.player.group.position.x;
+        const pz = this.player.group.position.z;
+        const lowQuality = this.qualityTier === 'low';
+        this.aiCars.forEach((car, index) => {
+          this.updateAi(car, index, fixedDt);
+          if (lowQuality) {
+            const dx = car.group.position.x - px;
+            const dz = car.group.position.z - pz;
+            car.group.visible = dx * dx + dz * dz < 170 * 170;
+          } else if (!car.group.visible) {
+            car.group.visible = true;
+          }
+        });
+        this.handleCollisions(fixedDt);
+        this.handleRoadHazards(fixedDt);
+        this.updatePowerUpsAndCombat(fixedDt);
       });
-      this.handleCollisions(dt);
-      this.handleRoadHazards(dt);
-      this.updatePowerUpsAndCombat(dt);
     } else {
+      this.physicsStep.reset();
       this.player.speed = 0;
       this.aiCars.forEach((car) => { car.speed = 0; });
       const pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -4577,7 +4715,7 @@ export class RacingGame {
       if (!env) return;
       updateLightingAnimations(env, this.worldTime);
       updateMarsAnimations(env, this.worldTime, dt);
-      updateEarthBiomeAnimations(env, this.worldTime, dt);
+      updateEarthBiomeAnimations(env, this.worldTime, dt, this.player.group.position);
       updateExoticBiomeAnimations(env, this.worldTime, dt);
       updateWorldPropAnimations(env, this.worldTime, dt);
     });
@@ -4592,7 +4730,7 @@ export class RacingGame {
       }
     }
     if (this.transitionActive && !this.gameOver && !this.finished) this.updateTransition();
-    this.updateSunShadow();
+    if (!this.vrActive) this.updateSunShadow();
     this.lightingRig.skyMaterial.uniforms.uTime.value = this.worldTime;
     updatePooledAccentLights(
       this.lightingRig,
@@ -4600,12 +4738,55 @@ export class RacingGame {
       this.player.group.position,
       this.worldTime,
     );
+    this.updateTunnelDarkness(dt);
     this.updateAudio();
-    if (this.started) this.updateCamera(dt);
-    this.lightingRig.skyMesh.position.copy(this.camera.position);
+    if (this.started || this.renderer.xr.isPresenting) this.updateCamera(dt);
+    this.lightingRig.skyMesh.position.copy(this.renderer.xr.isPresenting ? this.vrRig.position : this.camera.position);
     this.updateCockpitDashboard(dt);
     this.emitHud();
     this.renderFrame();
+  }
+
+  private updateTunnelDarkness(dt: number) {
+    if (this.transitionActive) return;
+    const samples = this.environment?.userData.tunnelSamples as THREE.Vector3[] | undefined;
+    let inside = false;
+    if (samples && samples.length > 0 && this.player) {
+      const pp = this.player.group.position;
+      for (let i = 0; i < samples.length; i += 1) {
+        const s = samples[i];
+        const dx = pp.x - s.x;
+        const dz = pp.z - s.z;
+        if (dx * dx + dz * dz < 16.5 * 16.5 && Math.abs(pp.y - s.y) < 12) {
+          inside = true;
+          break;
+        }
+      }
+    }
+    const targetDark = inside ? 1 : 0;
+    const prev = this.tunnelDarkness;
+    this.tunnelDarkness = THREE.MathUtils.lerp(prev, targetDark, Math.min(1, dt * 5.2));
+    if (Math.abs(this.tunnelDarkness - targetDark) < 0.002) this.tunnelDarkness = targetDark;
+    if (this.tunnelDarkness <= 0.001 && prev <= 0.001) return;
+
+    const d = this.tunnelDarkness;
+    const profile = BIOME_LIGHTING[LEVELS[this.levelIndex].detail];
+    // Dim direct sunlight on the car roof when under the pyramid ceiling — NEVER shrink fog/visibility!
+    this.lightingRig.sun.intensity = profile.sunIntensity * (1 - d * 0.82);
+    this.lightingRig.hemisphere.intensity = profile.hemiIntensity * (1 - d * 0.45);
+    this.lightingRig.rim.intensity = profile.rimIntensity * (1 - d * 0.78);
+
+    if (this.player?.headLight) {
+      this.player.headLight.intensity = Math.max(profile.headlightIntensity, d * 6.8);
+    }
+    if (this.player?.headlightBeamMat) {
+      this.player.headlightBeamMat.opacity = profile.headlightBeamOpacity;
+    }
+    if (d > 0.05) {
+      for (const light of this.lightingRig.accentLights) {
+        light.intensity *= 1 + d * 1.45;
+      }
+    }
   }
 
   private setCarGhostVisual(car: RaceCar, active: boolean) {
@@ -4648,23 +4829,11 @@ export class RacingGame {
   }
 
   private disposeMissileMesh(mesh: THREE.Group) {
-    this.scene.remove(mesh);
-    const disposedGeos = new Set<THREE.BufferGeometry>();
-    const disposedMats = new Set<THREE.Material>();
-    mesh.traverse((obj) => disposeObjectResources(obj, disposedGeos, disposedMats));
+    disposeSceneMissileMesh(this.scene, mesh);
   }
 
   private clearCombatEntities() {
-    for (const m of this.activeMissiles) {
-      this.disposeMissileMesh(m.mesh);
-    }
-    this.activeMissiles = [];
-    for (const p of this.explosionParticles) {
-      this.scene.remove(p.mesh);
-      p.mesh.geometry.dispose();
-      (p.mesh.material as THREE.Material).dispose();
-    }
-    this.explosionParticles = [];
+    clearCombatEntitiesFromScene(this.scene, this.activeMissiles, this.explosionParticles);
   }
 
   private spawnMissileEntity(
@@ -4674,40 +4843,9 @@ export class RacingGame {
     target: RaceCar | null,
     fromAi = false,
   ) {
-    const missileGroup = new THREE.Group();
-    const body = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.22, 0.22, 1.8, 8),
-      new THREE.MeshStandardMaterial({ color: 0xff3b24, emissive: 0xff2200, emissiveIntensity: 1.8 }),
+    this.activeMissiles.push(
+      createMissileEntity(this.scene, origin, heading, speed, target, fromAi),
     );
-    body.rotation.x = Math.PI / 2;
-    const tip = new THREE.Mesh(
-      new THREE.ConeGeometry(0.24, 0.65, 8),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffd166, emissiveIntensity: 1.4 }),
-    );
-    tip.rotation.x = -Math.PI / 2;
-    tip.position.z = -1.2;
-    const flame = new THREE.Mesh(
-      new THREE.ConeGeometry(0.22, 0.9, 6),
-      new THREE.MeshBasicMaterial({ color: 0xffb830 }),
-    );
-    flame.rotation.x = Math.PI / 2;
-    flame.position.z = 1.3;
-    missileGroup.add(body, tip, flame);
-
-    const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(yAxis, heading);
-    missileGroup.position.copy(origin).addScaledVector(forward, 2.8);
-    missileGroup.position.y += 0.95;
-    missileGroup.rotation.y = heading;
-    this.scene.add(missileGroup);
-
-    this.activeMissiles.push({
-      mesh: missileGroup,
-      heading,
-      speed,
-      life: 2.6,
-      target,
-      fromAi,
-    });
   }
 
   fireMissile() {
@@ -4715,15 +4853,21 @@ export class RacingGame {
     if (this.missileAmmo <= 0) return;
     this.missileAmmo -= 1;
 
-    // Pick closest AI car ahead within 155m as homing target
+    // Pick closest AI car ahead along the player's actual 360° heading vector (works on both highways & circuits)
     const pPos = this.player.group.position;
+    const fwdX = -Math.sin(this.player.heading);
+    const fwdZ = -Math.cos(this.player.heading);
+    const rightX = Math.cos(this.player.heading);
+    const rightZ = -Math.sin(this.player.heading);
     let bestTarget: RaceCar | null = null;
     let bestScore = Infinity;
     for (const ai of this.aiCars) {
-      const dz = pPos.z - ai.group.position.z;
-      const dx = Math.abs(pPos.x - ai.group.position.x);
-      if (dz > 2 && dz < 155 && dx < 22) {
-        const score = dz + dx * 2;
+      const dx = ai.group.position.x - pPos.x;
+      const dz = ai.group.position.z - pPos.z;
+      const ahead = dx * fwdX + dz * fwdZ;
+      const lateral = Math.abs(dx * rightX + dz * rightZ);
+      if (ahead > 2 && ahead < 155 && lateral < 24) {
+        const score = ahead + lateral * 2;
         if (score < bestScore) {
           bestScore = score;
           bestTarget = ai;
@@ -4740,26 +4884,7 @@ export class RacingGame {
   private spawnExplosion(origin: THREE.Vector3) {
     this.audio.playExplosionSound();
     this.cameraShake = Math.min(1, this.cameraShake + 0.55);
-    const colors = [0xff4d26, 0xff9e2c, 0xffe066, 0x555555];
-    for (let i = 0; i < 16; i += 1) {
-      const col = colors[i % colors.length];
-      const size = i % 4 === 3 ? 0.55 : 0.35 + Math.random() * 0.45;
-      const mesh = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(size, 0),
-        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.95 }),
-      );
-      mesh.position.copy(origin);
-      mesh.position.y += 0.8 + Math.random() * 0.6;
-      this.scene.add(mesh);
-      const angle = Math.random() * Math.PI * 2;
-      const speed = 6 + Math.random() * 14;
-      this.explosionParticles.push({
-        mesh,
-        vel: new THREE.Vector3(Math.cos(angle) * speed, 8 + Math.random() * 16, Math.sin(angle) * speed),
-        life: 0,
-        maxLife: 0.65 + Math.random() * 0.45,
-      });
-    }
+    spawnExplosionParticles(this.scene, origin, this.explosionParticles);
   }
 
   private updatePowerUpsAndCombat(dt: number) {
@@ -4813,7 +4938,7 @@ export class RacingGame {
       pu.ring.rotation.y = this.worldTime * 1.6;
 
       pu.environment.updateWorldMatrix(true, false);
-      const localPlayer = pu.environment.worldToLocal(playerPos.clone());
+      const localPlayer = pu.environment.worldToLocal(this._puLocalVec.copy(playerPos));
       const dx = localPlayer.x - pu.group.position.x;
       const dz = localPlayer.z - pu.group.position.z;
       if (dx * dx + dz * dz < 11.5 && this.player.airHeight < 3.0) {
@@ -4845,7 +4970,7 @@ export class RacingGame {
       if (this.gameMode === 'race' && this.raceCountdown <= 0) {
         for (let aiIdx = 0; aiIdx < this.aiCars.length; aiIdx += 1) {
           const aiCar = this.aiCars[aiIdx];
-          const localAi = pu.environment.worldToLocal(aiCar.group.position.clone());
+          const localAi = pu.environment.worldToLocal(this._puLocalVec.copy(aiCar.group.position));
           const adx = localAi.x - pu.group.position.x;
           const adz = localAi.z - pu.group.position.z;
           if (adx * adx + adz * adz < 11.5 && aiCar.airHeight < 3.0) {
@@ -4857,9 +4982,31 @@ export class RacingGame {
             } else if (pu.type === 'ghost') {
               this.aiGhostTimers[aiIdx] = 5.0;
             } else {
-              // AI fires missile at player if player is ahead nearby, otherwise closest AI ahead
-              const targetCar =
-                aiCar.group.position.distanceTo(playerPos) < 120 ? this.player : this.aiCars[(aiIdx + 1) % this.aiCars.length];
+              // AI locks onto the closest target genuinely AHEAD along its heading vector
+              const afx = -Math.sin(aiCar.heading);
+              const afz = -Math.cos(aiCar.heading);
+              const arx = Math.cos(aiCar.heading);
+              const arz = -Math.sin(aiCar.heading);
+              const pdx = playerPos.x - aiCar.group.position.x;
+              const pdz = playerPos.z - aiCar.group.position.z;
+              const pAhead = pdx * afx + pdz * afz;
+              const pLat = Math.abs(pdx * arx + pdz * arz);
+              let targetCar: RaceCar | null = pAhead > 4 && pAhead < 125 && pLat < 22 ? this.player : null;
+              if (!targetCar) {
+                let bestAhead = Infinity;
+                for (let o = 0; o < this.aiCars.length; o += 1) {
+                  if (o === aiIdx) continue;
+                  const other = this.aiCars[o];
+                  const odx = other.group.position.x - aiCar.group.position.x;
+                  const odz = other.group.position.z - aiCar.group.position.z;
+                  const oAhead = odx * afx + odz * afz;
+                  const oLat = Math.abs(odx * arx + odz * arz);
+                  if (oAhead > 4 && oAhead < 125 && oLat < 22 && oAhead < bestAhead) {
+                    bestAhead = oAhead;
+                    targetCar = other;
+                  }
+                }
+              }
               this.spawnMissileEntity(
                 aiCar.group.position,
                 aiCar.heading,
@@ -4887,8 +5034,8 @@ export class RacingGame {
         m.heading += diff * Math.min(1, dt * 6.5);
         m.mesh.rotation.y = m.heading;
       }
-      const fwd = new THREE.Vector3(0, 0, -1).applyAxisAngle(yAxis, m.heading);
-      m.mesh.position.addScaledVector(fwd, m.speed * dt);
+      this._fwdVec.set(0, 0, -1).applyAxisAngle(yAxis, m.heading);
+      m.mesh.position.addScaledVector(this._fwdVec, m.speed * dt);
       m.mesh.position.y = this.getTrackGroundY(m.mesh.position.x, m.mesh.position.z) + 0.9;
 
       let hitCar: RaceCar | null = null;
@@ -4910,9 +5057,6 @@ export class RacingGame {
       }
       for (const ai of this.aiCars) {
         if (ai.airHeight > 3.5) continue;
-        if (m.fromAi && ai === m.target && ai === this.aiCars[0]) {
-          // Allow AI missiles to hit other AI cars too
-        }
         const dist = m.mesh.position.distanceTo(ai.group.position);
         if (dist < 3.6 && (!m.fromAi || m.life < 2.35)) {
           hitCar = ai;
@@ -4938,15 +5082,18 @@ export class RacingGame {
             ai.speed *= 0.85;
           }
         }
-        this.missileHits += 1;
-        const inCombo = this.comboCount > 0;
-        const bonus = inCombo ? this.registerComboAction('VARCO', 1.2) : 0;
-        this.notice =
-          bonus > 0
-            ? `💥 VARCO ×${this.getComboMultiplier()} · +${bonus.toFixed(1)}s!`
-            : '💥 VARCO APERTO! (In Combo: +tempo)';
-        this.noticeTimer = 1.5;
-        this.triggerImpactFeedback('turbo', 0.22, 3.8, 0.5, 0.28);
+        // Only credit player hits, combos, notices, and badges for player-fired missiles.
+        if (!m.fromAi) {
+          this.missileHits += 1;
+          const inCombo = this.comboCount > 0;
+          const bonus = inCombo ? this.registerComboAction('VARCO', 1.2) : 0;
+          this.notice =
+            bonus > 0
+              ? `💥 VARCO ×${this.getComboMultiplier()} · +${bonus.toFixed(1)}s!`
+              : '💥 VARCO APERTO! (In Combo: +tempo)';
+          this.noticeTimer = 1.5;
+          this.triggerImpactFeedback('turbo', 0.22, 3.8, 0.5, 0.28);
+        }
         this.disposeMissileMesh(m.mesh);
         this.activeMissiles.splice(i, 1);
       } else if (m.life <= 0) {
@@ -4956,29 +5103,22 @@ export class RacingGame {
     }
 
     // Update explosion particles
-    for (let i = this.explosionParticles.length - 1; i >= 0; i -= 1) {
-      const p = this.explosionParticles[i];
-      p.life += dt;
-      if (p.life >= p.maxLife) {
-        this.scene.remove(p.mesh);
-        p.mesh.geometry.dispose();
-        (p.mesh.material as THREE.Material).dispose();
-        this.explosionParticles.splice(i, 1);
-        continue;
-      }
-      p.vel.y -= 26 * dt;
-      p.mesh.position.addScaledVector(p.vel, dt);
-      const t = p.life / p.maxLife;
-      p.mesh.scale.setScalar(1 + t * 1.6);
-      (p.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - t);
-    }
+    stepExplosionParticles(this.scene, this.explosionParticles, dt);
   }
 
   dispose() {
     this.disposed = true;
+    clearPbrOnLoadCallback();
+    if (this.vrSession) {
+      const activeSession = this.vrSession;
+      this.vrSession = null;
+      this.vrActive = false;
+      void activeSession.end().catch(() => {});
+    }
     this.activeCircuit = null;
     setActiveRoadCircuit(null);
     this.clearPreloadedTransition();
+    this.clearCombatEntities();
     this.renderer.setAnimationLoop(null);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('blur', this.onWindowBlur);

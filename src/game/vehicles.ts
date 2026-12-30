@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { addRoundedBox, mergeStaticMeshes } from './geometry';
-import { getCarPaintTexture, getGlassTexture, getPbrMaterialSet, getRimTexture, getTireTexture, makeLiveryTexture } from './textures';
-import { CockpitDashboard, RaceCar } from './types';
+import { getGlassTexture, getPbrMaterialSet, getRimTexture, getTireTexture, makeLiveryTexture } from './textures';
+import { type CockpitDashboard, type RaceCar } from './types';
 
 export function addWheel(
   parent: THREE.Object3D,
@@ -172,6 +172,7 @@ export function createCockpitInterior(
     cabinHeight: number;
     cabinLength: number;
     roofY: number;
+    modelIndex: number;
     isF1: boolean;
     isCabrio: boolean;
     dark: THREE.Material;
@@ -184,9 +185,9 @@ export function createCockpitInterior(
     width,
     bodyY,
     cabinWidth,
-    cabinHeight,
     cabinLength,
     roofY,
+    modelIndex,
     isF1,
     isCabrio,
     dark,
@@ -194,16 +195,36 @@ export function createCockpitInterior(
     paint,
     screen,
   } = options;
-  const driverX = isF1 ? 0 : -0.38;
+  // Ergonomic per-vehicle eye height & natural downward road gaze (Forza / GT / Assetto Corsa style):
+  // SUV sits high & commanding; Sportiva sits taut & low; Utilitaria/Berlina sit upright & comfortable.
+  const driverX = isF1 ? 0 : -0.34;
+  const eyeHeights = [
+    roofY + 0.36, // 0: Utilitaria (~1.90m)
+    roofY + 0.34, // 1: Berlina (~1.93m)
+    roofY + 0.44, // 2: SUV (~2.45m commanding high view)
+    roofY + 0.34, // 3: Cabrio (~1.93m open-top)
+    roofY + 0.34, // 4: Sportiva (~1.67m taut GT)
+    1.82,         // 5: Monoposto GP (elevated F1 helmet/T-cam comfort)
+  ];
+  const defaultPitches = [
+    -0.075, // 0: Utilitaria (-4.3°)
+    -0.072, // 1: Berlina (-4.1°)
+    -0.098, // 2: SUV (-5.6° looking comfortably down over the hood)
+    -0.068, // 3: Cabrio (-3.9°)
+    -0.056, // 4: Sportiva (-3.2° sleek forward sightline)
+    -0.058, // 5: Monoposto GP (-3.3°)
+  ];
+  const idx = Math.max(0, Math.min(eyeHeights.length - 1, modelIndex));
   const eye = new THREE.Vector3(
     driverX,
-    isF1 ? 1.56 : roofY - (cabinHeight > 0.9 ? 0.12 : 0.06),
-    isF1 ? 0.12 : 0.28,
+    eyeHeights[idx],
+    isF1 ? 0.04 : 0.14,
   );
-  const dashboardY = eye.y - (isF1 ? 0.34 : 0.42);
-  const wheelY = eye.y - (isF1 ? 0.38 : 0.46);
-  const wheelZ = isF1 ? -0.48 : -0.58;
-  const wheelRadius = isF1 ? 0.23 : 0.28;
+  const defaultPitch = defaultPitches[idx];
+  const dashboardY = eye.y - (isF1 ? 0.42 : 0.52);
+  const wheelY = eye.y - (isF1 ? 0.46 : 0.55);
+  const wheelZ = isF1 ? -0.52 : -0.62;
+  const wheelRadius = isF1 ? 0.22 : 0.26;
 
   addRoundedBox(
     parent,
@@ -293,17 +314,147 @@ export function createCockpitInterior(
   const steeringWheel = new THREE.Group();
   steeringWheel.userData.noMerge = true;
   steeringWheel.position.set(driverX, wheelY, wheelZ);
-  steeringWheel.rotation.x = -0.12;
-  steeringWheel.add(new THREE.Mesh(new THREE.TorusGeometry(wheelRadius, 0.025, 8, 32), dark));
-  addRoundedBox(steeringWheel, [wheelRadius * 1.55, 0.035, 0.035], [0, 0, 0], carbon, 0.01, 3);
-  addRoundedBox(
-    steeringWheel,
-    [0.035, wheelRadius * 1.25, 0.035],
-    [0, -wheelRadius * 0.15, 0],
-    carbon,
-    0.01,
-    3,
-  );
+  steeringWheel.rotation.x = -0.14;
+
+  const gripMat = new THREE.MeshStandardMaterial({ color: 0x1a1d21, roughness: 0.82, metalness: 0.08 });
+  const metalTrimMat = new THREE.MeshStandardMaterial({ color: 0xcfd8df, metalness: 0.82, roughness: 0.24 });
+  const markerMat = new THREE.MeshStandardMaterial({
+    color: 0xff3b2f,
+    emissive: 0x7a120c,
+    emissiveIntensity: 0.55,
+    roughness: 0.35,
+  });
+
+  if (isF1) {
+    // --- MONOPOSTO GP: Authentic F1 Butterfly / Rectangular Carbon Wheel ---
+    addRoundedBox(steeringWheel, [0.3, 0.145, 0.032], [0, 0, 0], carbon, 0.014, 3);
+    addRoundedBox(steeringWheel, [0.22, 0.042, 0.028], [0, 0.095, 0.002], carbon, 0.01, 3);
+    addRoundedBox(steeringWheel, [0.22, 0.036, 0.028], [0, -0.095, 0.002], carbon, 0.01, 3);
+    // Ergonomic sculpted side handles
+    for (const side of [-1, 1] as const) {
+      const gripCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.125, 0.095, 0),
+        new THREE.Vector3(side * 0.195, 0.055, 0.006),
+        new THREE.Vector3(side * 0.195, -0.055, 0.006),
+        new THREE.Vector3(side * 0.125, -0.095, 0),
+      ]);
+      steeringWheel.add(new THREE.Mesh(new THREE.TubeGeometry(gripCurve, 12, 0.024, 8, false), gripMat));
+      // Rear carbon paddle shifters
+      addRoundedBox(steeringWheel, [0.055, 0.075, 0.012], [side * 0.145, 0.015, -0.035], metalTrimMat, 0.004, 2);
+    }
+    // 6 F1 shift-light LEDs across the top bridge
+    const ledColors = [0x2ef27b, 0x2ef27b, 0xffc43d, 0xffc43d, 0xff3b2f, 0x38f2e8];
+    for (let i = 0; i < 6; i += 1) {
+      const ledMat = new THREE.MeshStandardMaterial({
+        color: ledColors[i],
+        emissive: ledColors[i],
+        emissiveIntensity: 1.8,
+        roughness: 0.2,
+      });
+      const led = new THREE.Mesh(new THREE.SphereGeometry(0.009, 6, 5), ledMat);
+      led.position.set(-0.075 + i * 0.03, 0.105, 0.018);
+      steeringWheel.add(led);
+    }
+    // Colorful F1 rotary mode dials
+    const dialCols = [0xff3b2f, 0xffd166, 0x38f2e8];
+    for (let d = 0; d < 3; d += 1) {
+      const knob = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.016, 0.018, 0.018, 8),
+        new THREE.MeshStandardMaterial({ color: dialCols[d], roughness: 0.35 }),
+      );
+      knob.rotation.x = Math.PI / 2;
+      knob.position.set(-0.065 + d * 0.065, -0.038, 0.02);
+      steeringWheel.add(knob);
+    }
+  } else if (modelIndex === 4) {
+    // --- AUTO SPORTIVA: Flat-Bottom Carbon GT Racing Wheel with 12 o'clock Marker & Paddle Shifters ---
+    const r = wheelRadius;
+    const dPts: THREE.Vector3[] = [];
+    const arcSamples = 20;
+    for (let i = 0; i <= arcSamples; i += 1) {
+      // Top 250-degree circular arc from -35 deg to +215 deg
+      const ang = THREE.MathUtils.lerp(-Math.PI * 0.2, Math.PI * 1.2, i / arcSamples);
+      dPts.push(new THREE.Vector3(Math.cos(ang) * r, Math.sin(ang) * r, 0));
+    }
+    // Flat bottom horizontal bar
+    dPts.push(new THREE.Vector3(-r * 0.52, -r * 0.78, 0));
+    dPts.push(new THREE.Vector3(0, -r * 0.8, 0));
+    dPts.push(new THREE.Vector3(r * 0.52, -r * 0.78, 0));
+    const rimCurve = new THREE.CatmullRomCurve3(dPts, true);
+    steeringWheel.add(new THREE.Mesh(new THREE.TubeGeometry(rimCurve, 36, 0.028, 10, true), gripMat));
+
+    // Bright red 12 o'clock racing center marker
+    const marker = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.031, 0.032, 10), markerMat);
+    marker.rotation.z = Math.PI / 2;
+    marker.position.set(0, r, 0);
+    steeringWheel.add(marker);
+
+    // 3-spoke low-Y carbon layout (upper half 100% open to view dashboard!)
+    for (const side of [-1, 1] as const) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(r * 0.72, 0.042, 0.024), carbon);
+      spoke.position.set(side * r * 0.5, -0.028, -0.004);
+      spoke.rotation.z = -side * 0.14;
+      steeringWheel.add(spoke);
+      // Brushed metal rear paddle shifters
+      addRoundedBox(steeringWheel, [0.055, 0.09, 0.012], [side * r * 0.54, 0.045, -0.042], metalTrimMat, 0.004, 2);
+      // Ergonomic 9-and-3 thumb grips
+      const thumb = new THREE.Mesh(new THREE.SphereGeometry(0.033, 8, 6), gripMat);
+      thumb.scale.set(0.95, 1.45, 0.95);
+      thumb.position.set(side * r * 0.97, 0.015, 0.004);
+      steeringWheel.add(thumb);
+    }
+    // Lower split-V bottom spoke with metallic accent
+    addRoundedBox(steeringWheel, [0.068, r * 0.58, 0.024], [0, -r * 0.48, -0.004], carbon, 0.008, 3);
+    addRoundedBox(steeringWheel, [0.034, r * 0.4, 0.028], [0, -r * 0.5, -0.002], metalTrimMat, 0.006, 2);
+
+    // Sculpted circular center hub with metallic bezel & painted emblem
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.078, 0.044, 16), carbon);
+    hub.rotation.x = Math.PI / 2;
+    const hubRing = new THREE.Mesh(new THREE.TorusGeometry(0.064, 0.007, 8, 20), metalTrimMat);
+    hubRing.position.z = 0.022;
+    const emblem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.012, 12), paint);
+    emblem.rotation.x = Math.PI / 2;
+    emblem.position.z = 0.022;
+    steeringWheel.add(hub, hubRing, emblem);
+  } else {
+    // --- UTILITARIA / BERLINA / SUV / CABRIO: Modern Ergonomic 3-Spoke Wheel (open top half!) ---
+    const r = wheelRadius;
+    steeringWheel.add(new THREE.Mesh(new THREE.TorusGeometry(r, 0.028, 12, 36), gripMat));
+
+    // Subtle 12 o'clock center marker on top of rim
+    const marker = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.026, 10), paint);
+    marker.rotation.z = Math.PI / 2;
+    marker.position.set(0, r, 0);
+    steeringWheel.add(marker);
+
+    // 2 slightly angled side spokes + 1 lower 6 o'clock spoke (NO upward bar!)
+    for (const side of [-1, 1] as const) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(r * 0.72, 0.044, 0.026), dark);
+      spoke.position.set(side * r * 0.5, -0.025, -0.004);
+      spoke.rotation.z = -side * 0.14;
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(r * 0.48, 0.014, 0.03), metalTrimMat);
+      trim.position.set(side * r * 0.46, -0.022, -0.001);
+      trim.rotation.z = -side * 0.14;
+      // Ergonomic 9-and-3 thumb grips
+      const thumb = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 6), gripMat);
+      thumb.scale.set(0.95, 1.35, 0.95);
+      thumb.position.set(side * r * 0.98, 0.02, 0.003);
+      steeringWheel.add(spoke, trim, thumb);
+    }
+    // Lower 6 o'clock spoke with brushed aluminum insert
+    addRoundedBox(steeringWheel, [0.064, r * 0.68, 0.026], [0, -r * 0.56, -0.004], dark, 0.008, 3);
+    addRoundedBox(steeringWheel, [0.032, r * 0.48, 0.03], [0, -r * 0.56, -0.001], metalTrimMat, 0.005, 2);
+
+    // Sculpted center airbag/horn hub with chrome ring & body-color badge
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.085, 0.048, 16), dark);
+    hub.rotation.x = Math.PI / 2;
+    const hubRing = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.007, 8, 20), metalTrimMat);
+    hubRing.position.z = 0.024;
+    const emblem = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.012, 12), paint);
+    emblem.rotation.x = Math.PI / 2;
+    emblem.position.z = 0.024;
+    steeringWheel.add(hub, hubRing, emblem);
+  }
   parent.add(steeringWheel);
 
   if (isF1) {
@@ -328,27 +479,27 @@ export function createCockpitInterior(
     }
     addRoundedBox(parent, [0.22, 0.18, 0.75], [0, eye.y - 0.72, 0.35], dark, 0.04, 5);
 
-    const cockpitRoofY = Math.max(roofY + 0.22, eye.y + 0.44);
-    const frameTop = isCabrio ? eye.y + 0.44 : cockpitRoofY - 0.05;
-    const frameBottom = dashboardY + 0.12;
-    const frameZ = -0.78;
+    const cockpitRoofY = Math.max(roofY + 0.42, eye.y + 0.58);
+    const frameTop = isCabrio ? eye.y + 0.56 : cockpitRoofY - 0.05;
+    const frameBottom = dashboardY + 0.1;
+    const frameZ = -0.82;
     for (const side of [-1, 1]) {
       addRoundedBox(
         parent,
-        [0.07, frameTop - frameBottom, 0.08],
-        [side * cabinWidth / 2, (frameTop + frameBottom) / 2, frameZ],
+        [0.065, frameTop - frameBottom, 0.08],
+        [side * (cabinWidth * 0.54), (frameTop + frameBottom) / 2, frameZ],
         dark,
         0.02,
         4,
       );
     }
-    addRoundedBox(parent, [cabinWidth, 0.07, 0.08], [0, frameTop, frameZ], dark, 0.02, 4);
+    addRoundedBox(parent, [cabinWidth * 1.08, 0.065, 0.08], [0, frameTop, frameZ], dark, 0.02, 4);
     if (!isCabrio) {
-      addRoundedBox(parent, [cabinWidth, 0.06, cabinLength], [0, cockpitRoofY, 0.25], paint, 0.03, 5);
+      addRoundedBox(parent, [cabinWidth * 1.08, 0.06, cabinLength], [0, cockpitRoofY, 0.25], paint, 0.03, 5);
     }
   }
 
-  return { eye, steeringWheel, dashboard, dashPlane };
+  return { eye, defaultPitch, steeringWheel, dashboard, dashPlane };
 }
 
 const aiCarMaterialCache = new Map<string, THREE.Material>();
@@ -665,7 +816,7 @@ export function createDetailedCar(color: number, ai = false, raceNumber = 7, mod
   }
 
   const cockpitBuild = ai
-    ? { eye: new THREE.Vector3(0, 1.35, 0.35), steeringWheel: null, dashboard: null, dashPlane: null }
+    ? { eye: new THREE.Vector3(0, 1.35, 0.35), defaultPitch: -0.072, steeringWheel: null, dashboard: null, dashPlane: null }
     : createCockpitInterior(cockpit, {
         width,
         bodyY,
@@ -673,6 +824,7 @@ export function createDetailedCar(color: number, ai = false, raceNumber = 7, mod
         cabinHeight,
         cabinLength,
         roofY,
+        modelIndex,
         isF1,
         isCabrio,
         dark,
@@ -768,6 +920,7 @@ export function createDetailedCar(color: number, ai = false, raceNumber = 7, mod
     exterior,
     cockpit,
     cockpitEye: cockpitBuild.eye,
+    cockpitDefaultPitch: cockpitBuild.defaultPitch,
     wheels,
     frontWheelPivots,
     steeringWheel: cockpitBuild.steeringWheel,

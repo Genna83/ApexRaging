@@ -27,6 +27,7 @@ import {
   createPbrBlendMaterial,
   createStraightRoadRibbon,
   createTerrainStrip,
+  distanceOutsideRoad,
   FORK_ENTRY_Z,
   forkBranchHalfWidth,
   forkBranchHeading,
@@ -43,19 +44,15 @@ import {
   terrainHeight,
 } from './road';
 import {
-  cloneTextureWithRepeat,
-  getLevelTerrainTexture,
   getPbrMaterialSet,
   getPbrRoadSet,
   getPbrTerrainSet,
-  getRoadRoughnessTexture,
-  getRoadTexture,
-  getTerrainTexture,
-  makeTextSprite,
+  makeTextBoard,
 } from './textures';
 import {
+  getNextBiomeIndex,
   LEVELS,
-  LevelTheme,
+  type LevelTheme,
   ROAD_HALF_WIDTH,
   ROAD_VISUAL_END_Z,
   ROAD_VISUAL_START_Z,
@@ -361,15 +358,13 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
       metalness: isIceRoad ? 0.08 : isWetRoad ? 0.14 : 0.04,
       side: THREE.DoubleSide,
     });
-    const forkRoadTexture = cloneTextureWithRepeat(pbrRoad.map, 2, 46);
-    const forkNormalTex = cloneTextureWithRepeat(pbrRoad.normalMap, 2, 46);
-    const forkRoughnessTex = cloneTextureWithRepeat(pbrRoad.roughnessMap, 2, 46);
+    const forkPbrRoad = getPbrRoadSet(theme.detail, 2, 46);
     const forkRoadMaterial = new THREE.MeshStandardMaterial({
-      color: pbrRoad.tintHex,
-      map: forkRoadTexture,
-      normalMap: forkNormalTex,
+      color: forkPbrRoad.tintHex,
+      map: forkPbrRoad.map,
+      normalMap: forkPbrRoad.normalMap,
       normalScale: new THREE.Vector2(isIceRoad ? 0.45 : 0.75, isIceRoad ? 0.45 : 0.75),
-      roughnessMap: forkRoughnessTex,
+      roughnessMap: forkPbrRoad.roughnessMap,
       roughness: isIceRoad ? 0.52 : isWetRoad ? 0.62 : 0.88,
       metalness: isIceRoad ? 0.08 : isWetRoad ? 0.14 : 0.04,
       side: THREE.DoubleSide,
@@ -422,9 +417,8 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
     addBox(splitNose, [0.24, 5.0, 0.24], [0, 2.5, -0.4], 0x303840, { metalness: 0.75 });
     addBox(splitNose, [0.45, 0.35, 0.45], [0, 5.15, -0.4], 0xffb326, { emissive: 0xff9f1a, emissiveIntensity: 2.2 });
     addGlowHalo(splitNose, 0, 5.15, -0.4, 0xffb326, 4.2, 0.75, targetEnvironment);
-    const chevronSign = makeTextSprite('◄  BIVIO  ►', '#111820', '#ffd166');
-    chevronSign.scale.set(6.8, 1.7, 1);
-    chevronSign.position.set(0, 3.85, 0.35);
+    const chevronSign = makeTextBoard('◄  BIVIO  ►', '#111820', '#ffd166', 6.8, 1.7, 0.24);
+    chevronSign.position.set(0, 3.85, 0.2);
     splitNose.add(chevronSign);
     targetEnvironment.add(splitNose);
 
@@ -443,7 +437,15 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
           dash.userData.noCollision = true;
           targetEnvironment.add(dash);
 
-          const curbColor = Math.floor((z + 240) / 12) % 2 === 0 ? 0xe84a3c : 0xf4f1de;
+          const isEven = Math.floor((z + 240) / 12) % 2 === 0;
+          const curbColor =
+            theme.detail === 'desert'
+              ? isEven
+                ? 0xd48d4e
+                : 0x8f4524
+              : isEven
+                ? 0xe84a3c
+                : 0xf4f1de;
           const outerCurbPt = forkBranchPoint(z, side, side * (halfW + 0.35));
           const outerCurb = addBox(targetEnvironment, [0.95, 0.16, 5.4], [outerCurbPt.x, elev + 0.08, outerCurbPt.z], curbColor, { roughness: 0.78 });
           outerCurb.rotation.set(slopePitch, heading, 0, 'YXZ');
@@ -473,9 +475,17 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
         targetEnvironment.add(dash);
       }
       for (const side of [-1, 1]) {
-        const curbColor = Math.floor((z + 240) / 12) % 2 === 0 ? 0xe84a3c : 0xf4f1de;
+        const isEven = Math.floor((z + 240) / 12) % 2 === 0;
+        const curbColor =
+          theme.detail === 'desert'
+            ? isEven
+              ? 0xd48d4e
+              : 0x8f4524
+            : isEven
+              ? 0xe84a3c
+              : 0xf4f1de;
         const point = roadPoint(z, side * 9.25);
-        const curb = addBox(targetEnvironment, [1.1, 0.16, 5.7], [point.x, elev + 0.08, point.z], curbColor, { roughness: 0.78 });
+        const curb = addBox(targetEnvironment, [1.1, 0.18, 5.7], [point.x, elev + 0.1, point.z], curbColor, { roughness: 0.78 });
         curb.rotation.set(slopePitch, roadHeading(z), 0, 'YXZ');
         curb.userData.noCollision = true;
       }
@@ -485,8 +495,9 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
     addRoadsideCatEyes(targetEnvironment, theme);
 
     // Two physically separate illuminated 3D gate portals on the diverging branches (z = 0).
-    const leftBiome = LEVELS[(getActiveRoadLevelIndex() + 1) % LEVELS.length].name;
-    const rightBiome = LEVELS[(getActiveRoadLevelIndex() + 2) % LEVELS.length].name;
+    const activeIdx = getActiveRoadLevelIndex();
+    const leftBiome = LEVELS[getNextBiomeIndex(activeIdx, 'left')].name;
+    const rightBiome = LEVELS[getNextBiomeIndex(activeIdx, 'right')].name;
     const portals: { side: -1 | 1; label: string; bg: string; fg: string; accent: number }[] = [
       { side: -1, label: `← ${leftBiome}`, bg: '#0f202b', fg: '#5ce1e6', accent: 0x5ce1e6 },
       { side: 1, label: `${rightBiome} →`, bg: '#261b0e', fg: '#ffd166', accent: 0xffd166 },
@@ -522,9 +533,8 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
         emissiveIntensity: 2.2,
       });
       addPulsePointLight(targetEnvironment, gate, 0, 7.6, 1.2, portal.accent, 36, 36, 2.2, 0);
-      const banner = makeTextSprite(portal.label, portal.bg, portal.fg);
-      banner.scale.set(12.8, 3.2, 1);
-      banner.position.set(0, 10.45, 0.65);
+      const banner = makeTextBoard(portal.label, portal.bg, portal.fg, 12.8, 3.2, 0.34);
+      banner.position.set(0, 10.35, 0);
       gate.add(banner);
     }
 
@@ -580,6 +590,7 @@ export function buildBiomeWorld(levelIndex: number, targetEnvironment: THREE.Gro
       targetEnvironment,
       (x, z) => carGroundHeight(x, z),
       [{ x: 0, z: 720, radius: 7 }],
+      (x, z, pad) => distanceOutsideRoad(x, z) < pad - 0.15,
     );
     mergeStaticMeshes(targetEnvironment);
   } finally {

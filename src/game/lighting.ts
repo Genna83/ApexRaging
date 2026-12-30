@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LevelTheme } from './types';
+import { type LevelTheme } from './types';
 
 export interface BiomeLightingProfile {
   sunDir: [number, number, number];
@@ -72,24 +72,24 @@ export const BIOME_LIGHTING: Record<LevelTheme['detail'], BiomeLightingProfile> 
     },
   },
   desert: {
-    sunDir: [-85, 42, -110],
-    sunColor: 0xffb366,
-    sunIntensity: 2.25,
-    rimDir: [65, 36, 80],
-    rimColor: 0x6b7fd9,
-    rimIntensity: 0.48,
-    hemiSky: 0xe6a86e,
-    hemiGround: 0x7d4c24,
-    hemiIntensity: 0.78,
-    ambientColor: 0xf0ca9c,
-    ambientIntensity: 0.16,
-    fogColor: 0xd19c66,
-    fogNear: 210,
-    fogFar: 500,
-    exposure: 0.92,
-    envIntensity: 0.36,
-    bloomStrength: 0.2,
-    bloomThreshold: 1.32,
+    sunDir: [-92, 38, -108],
+    sunColor: 0xffba6b,
+    sunIntensity: 2.45,
+    rimDir: [68, 34, 82],
+    rimColor: 0x5872d6,
+    rimIntensity: 0.62,
+    hemiSky: 0xeba96a,
+    hemiGround: 0x5c3419,
+    hemiIntensity: 0.82,
+    ambientColor: 0xf2c896,
+    ambientIntensity: 0.14,
+    fogColor: 0xd99b62,
+    fogNear: 105,
+    fogFar: 410,
+    exposure: 0.96,
+    envIntensity: 0.38,
+    bloomStrength: 0.24,
+    bloomThreshold: 1.24,
     headlightIntensity: 0,
     headlightBeamOpacity: 0,
     sky: {

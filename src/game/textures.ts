@@ -1,14 +1,11 @@
 import * as THREE from 'three';
-import { AtmosphereKind } from './types';
+import { getDesertDirtRoadTexture } from './biomeTextures';
+import type { AtmosphereKind } from './types';
 
 const atmosphereTextureCache = new Map<AtmosphereKind, THREE.Texture>();
-let carPaintTextureCache: THREE.Texture | null = null;
 let glassTextureCache: THREE.Texture | null = null;
 let tireTextureCache: THREE.Texture | null = null;
 let rimTextureCache: THREE.Texture | null = null;
-let terrainTextureCache: THREE.Texture | null = null;
-let barkTextureCache: THREE.Texture | null = null;
-let foliageTextureCache: THREE.Texture | null = null;
 let marsStrataTextureCache: THREE.Texture | null = null;
 let marsBasaltTextureCache: THREE.Texture | null = null;
 let solarCellTextureCache: THREE.Texture | null = null;
@@ -17,40 +14,69 @@ let sciFiMetalTextureCache: THREE.Texture | null = null;
 let marsHabitatTextureCache: THREE.Texture | null = null;
 let marsHabitatEmissiveCache: THREE.Texture | null = null;
 let cryoTankTextureCache: THREE.Texture | null = null;
-const roadTextureCache = new Map<string, THREE.Texture>();
-const roadRoughnessCache = new Map<string, THREE.Texture>();
-const roadBumpCache = new Map<string, THREE.Texture>();
-const stoneTextureCache = new Map<string, THREE.Texture>();
-const levelTerrainTextureCache = new Map<string, THREE.Texture>();
+const pbrBaseTextureCache = new Map<string, THREE.Texture>();
+const pbrBaseVariants = new Map<string, THREE.Texture[]>();
+const pbrTextureToBaseKey = new WeakMap<THREE.Texture, string>();
 const pbrTextureCache = new Map<string, THREE.Texture>();
 const pbrLoader = new THREE.TextureLoader();
 let pbrOnLoadCallback: ((tex: THREE.Texture) => void) | null = null;
 
+export function clearPbrOnLoadCallback() {
+  pbrOnLoadCallback = null;
+}
+
 let maxTextureAnisotropy = 8;
-const IS_MOBILE_TEX =
-  typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
-const HD_TEX_SIZE = IS_MOBILE_TEX ? 512 : 1024;
 
 export function setMaxTextureAnisotropy(maxAniso: number) {
   maxTextureAnisotropy = Math.max(4, Math.min(16, Math.round(maxAniso || 8)));
+}
+
+function getOrLoadBasePbrTexture(path: string, isColor: boolean): THREE.Texture {
+  const baseKey = `${path}|${isColor ? 1 : 0}`;
+  let base = pbrBaseTextureCache.get(baseKey);
+  if (!base) {
+    base = markSharedTexture(
+      pbrLoader.load(path, (loaded) => {
+        const variants = pbrBaseVariants.get(baseKey);
+        if (variants) {
+          for (let i = 0; i < variants.length; i += 1) {
+            variants[i].needsUpdate = true;
+          }
+        }
+        pbrOnLoadCallback?.(loaded);
+      }),
+    );
+    base.wrapS = base.wrapT = THREE.RepeatWrapping;
+    base.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    base.anisotropy = maxTextureAnisotropy;
+    base.generateMipmaps = true;
+    base.minFilter = THREE.LinearMipmapLinearFilter;
+    base.magFilter = THREE.LinearFilter;
+    pbrBaseTextureCache.set(baseKey, base);
+    pbrTextureToBaseKey.set(base, baseKey);
+  }
+  return base;
 }
 
 function loadPbrTexture(path: string, repeatX: number, repeatY: number, isColor: boolean): THREE.Texture {
   const key = `${path}|${repeatX}|${repeatY}|${isColor ? 1 : 0}`;
   let cached = pbrTextureCache.get(key);
   if (!cached) {
-    cached = markSharedTexture(
-      pbrLoader.load(path, (loaded) => {
-        pbrOnLoadCallback?.(loaded);
-      }),
-    );
-    cached.wrapS = cached.wrapT = THREE.RepeatWrapping;
-    cached.repeat.set(repeatX, repeatY);
-    cached.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    cached.anisotropy = maxTextureAnisotropy;
-    cached.generateMipmaps = true;
-    cached.minFilter = THREE.LinearMipmapLinearFilter;
-    cached.magFilter = THREE.LinearFilter;
+    const baseKey = `${path}|${isColor ? 1 : 0}`;
+    const base = getOrLoadBasePbrTexture(path, isColor);
+    if (repeatX === 1 && repeatY === 1) {
+      cached = base;
+    } else {
+      cached = markSharedTexture(base.clone());
+      cached.source = base.source;
+      cached.repeat.set(repeatX, repeatY);
+      cached.anisotropy = maxTextureAnisotropy;
+      cached.needsUpdate = Boolean(base.image);
+      pbrTextureToBaseKey.set(cached, baseKey);
+      const list = pbrBaseVariants.get(baseKey);
+      if (list) list.push(cached);
+      else pbrBaseVariants.set(baseKey, [cached]);
+    }
     pbrTextureCache.set(key, cached);
   }
   return cached;
@@ -131,29 +157,37 @@ export function getPbrTerrainSet(detail: string) {
   };
 }
 
-export function getPbrRoadSet(detail: string) {
+export function getPbrRoadSet(detail: string, repeatX = 2, repeatY = 64) {
+  if (detail === 'desert') {
+    const desertMap =
+      repeatX === 2 && repeatY === 64
+        ? getDesertDirtRoadTexture()
+        : cloneTextureWithRepeat(getDesertDirtRoadTexture(), repeatX, repeatY);
+    return {
+      map: desertMap,
+      normalMap: loadPbrTexture('./textures/pbr/sand_norm.webp', repeatX, repeatY, false),
+      roughnessMap: loadPbrTexture('./textures/pbr/sand_rough.webp', repeatX, repeatY, false),
+      tintHex: 0xf2d8ba,
+    };
+  }
   const family =
-    detail === 'desert'
-      ? 'sand'
-      : detail === 'ice'
-        ? 'snow'
-        : detail === 'mars'
-          ? 'rock'
-          : 'asphalt';
+    detail === 'ice'
+      ? 'snow'
+      : detail === 'mars'
+        ? 'rock'
+        : 'asphalt';
   const tintHex =
-    detail === 'desert'
-      ? 0xc49c6e
-      : detail === 'ice'
-        ? 0xb8dae8
-        : detail === 'mars'
-          ? 0xa45642
-          : detail === 'amazon'
-            ? 0xd6cfc5
-            : 0xffffff;
+    detail === 'ice'
+      ? 0xb8dae8
+      : detail === 'mars'
+        ? 0xa45642
+        : detail === 'amazon'
+          ? 0xd6cfc5
+          : 0xffffff;
   return {
-    map: loadPbrTexture(`./textures/pbr/${family}_diff.webp`, 2, 64, true),
-    normalMap: loadPbrTexture(`./textures/pbr/${family}_norm.webp`, 2, 64, false),
-    roughnessMap: loadPbrTexture(`./textures/pbr/${family}_rough.webp`, 2, 64, false),
+    map: loadPbrTexture(`./textures/pbr/${family}_diff.webp`, repeatX, repeatY, true),
+    normalMap: loadPbrTexture(`./textures/pbr/${family}_norm.webp`, repeatX, repeatY, false),
+    roughnessMap: loadPbrTexture(`./textures/pbr/${family}_rough.webp`, repeatX, repeatY, false),
     tintHex,
   };
 }
@@ -184,32 +218,6 @@ export function makeProceduralTexture(
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
   return texture;
-}
-
-export function getCarPaintTexture() {
-  if (!carPaintTextureCache) {
-    carPaintTextureCache = markSharedTexture(makeProceduralTexture(512, 2, 2, (context, size) => {
-      context.fillStyle = '#ffffff';
-      context.fillRect(0, 0, size, size);
-      for (let i = 0; i < 28000; i += 1) {
-        const shade = Math.random() > 0.5 ? 255 : 70;
-        context.fillStyle = `rgba(${shade},${shade},${shade},${0.02 + Math.random() * 0.055})`;
-        const flake = 0.5 + Math.random() * 1.4;
-        context.fillRect(Math.random() * size, Math.random() * size, flake, flake);
-      }
-      for (let i = 0; i < 200; i += 1) {
-        const x = Math.random() * size;
-        const y = Math.random() * size;
-        context.strokeStyle = 'rgba(70,70,70,0.045)';
-        context.lineWidth = 0.5;
-        context.beginPath();
-        context.moveTo(x, y);
-        context.lineTo(x + (Math.random() - 0.5) * 28, y + (Math.random() - 0.5) * 5);
-        context.stroke();
-      }
-    }));
-  }
-  return carPaintTextureCache!;
 }
 
 export function getGlassTexture() {
@@ -330,712 +338,6 @@ export function makeLiveryTexture(color: number, raceNumber: number) {
   });
   texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
   return texture;
-}
-
-/** High-detail woodland meadow & forest floor terrain texture (1024px desktop, 512px mobile). */
-export function makeTerrainTexture() {
-  return makeProceduralTexture(HD_TEX_SIZE, 34, 34, (context, size) => {
-    const scale = size / 512;
-    context.fillStyle = '#477234';
-    context.fillRect(0, 0, size, size);
-    for (let i = 0; i < 64; i += 1) {
-      const x = Math.random() * size;
-      const y = Math.random() * size;
-      const rx = (16 + Math.random() * 48) * scale;
-      const ry = (12 + Math.random() * 34) * scale;
-      const g = context.createRadialGradient(x, y, 2 * scale, x, y, rx);
-      if (i % 3 === 0) {
-        g.addColorStop(0, 'rgba(112, 148, 58, 0.28)');
-        g.addColorStop(1, 'rgba(112, 148, 58, 0)');
-      } else if (i % 3 === 1) {
-        g.addColorStop(0, 'rgba(38, 68, 28, 0.34)');
-        g.addColorStop(1, 'rgba(38, 68, 28, 0)');
-      } else {
-        g.addColorStop(0, 'rgba(98, 76, 44, 0.2)');
-        g.addColorStop(1, 'rgba(98, 76, 44, 0)');
-      }
-      context.fillStyle = g;
-      context.beginPath();
-      context.ellipse(x, y, rx, ry, Math.random() * Math.PI, 0, Math.PI * 2);
-      context.fill();
-    }
-    const gritCount = Math.round(9500 * scale);
-    for (let i = 0; i < gritCount; i += 1) {
-      const red = Math.floor(48 + Math.random() * 68);
-      const green = Math.floor(88 + Math.random() * 88);
-      const blue = Math.floor(32 + Math.random() * 40);
-      context.fillStyle = `rgba(${red},${green},${blue},${0.16 + Math.random() * 0.26})`;
-      const s = (1.1 + Math.random() * 2.0) * scale;
-      context.fillRect(Math.random() * size, Math.random() * size, s, s);
-    }
-    const bladeCount = Math.round(4200 * scale);
-    for (let i = 0; i < bladeCount; i += 1) {
-      const x = Math.random() * size;
-      const y = Math.random() * size;
-      context.strokeStyle = `rgba(${46 + Math.random() * 64},${108 + Math.random() * 92},${32 + Math.random() * 38},0.58)`;
-      context.lineWidth = (0.75 + Math.random() * 0.9) * scale;
-      context.beginPath();
-      context.moveTo(x, y);
-      context.lineTo(x + (Math.random() - 0.5) * 4.5 * scale, y - (3 + Math.random() * 7.5) * scale);
-      context.stroke();
-    }
-    // Subtle natural micro-clover / dry leaf flecks (no large blurry polka-dots)
-    const fleckCount = Math.round(140 * scale);
-    for (let i = 0; i < fleckCount; i += 1) {
-      context.fillStyle =
-        i % 3 === 0
-          ? 'rgba(138, 168, 72, 0.45)'
-          : i % 3 === 1
-            ? 'rgba(116, 92, 54, 0.38)'
-            : 'rgba(235, 224, 150, 0.35)';
-      const r = (0.7 + Math.random() * 0.9) * scale;
-      context.beginPath();
-      context.arc(Math.random() * size, Math.random() * size, r, 0, Math.PI * 2);
-      context.fill();
-    }
-  });
-}
-
-/** High-detail biome-specific road surface texture (1024px desktop, 512px mobile). */
-export function makeRoadTexture(baseColor = '#6b737d') {
-  const lc = baseColor.toLowerCase();
-  const isMarsRoad = lc === '#6e3528';
-  const isIceRoad = lc === '#8fb7c4';
-  const isDesertRoad = lc === '#8c6f4a';
-  const isMoonRoad = lc === '#7d7d79' || lc === '#636360' || lc === '#4a4a48';
-  const isAmazonRoad = lc === '#70685f' || lc === '#544c44' || lc === '#3b3530';
-  const isMountainRoad = lc === '#727982' || lc === '#525861' || lc === '#3a3f45';
-
-  return makeProceduralTexture(HD_TEX_SIZE, 2, 64, (context, size) => {
-    const scale = size / 512;
-    context.fillStyle = isMarsRoad ? '#4a2e28' : baseColor;
-    context.fillRect(0, 0, size, size);
-
-    const gritCount = Math.round(14000 * scale);
-    for (let i = 0; i < gritCount; i += 1) {
-      const shade = Math.floor(32 + Math.random() * 92);
-      context.fillStyle = isMarsRoad
-        ? `rgba(${Math.min(255, shade + 68)},${shade + 14},${shade},${0.16 + Math.random() * 0.28})`
-        : isIceRoad
-          ? `rgba(${Math.min(255, shade + 140)},${Math.min(255, shade + 168)},255,${0.14 + Math.random() * 0.26})`
-          : isDesertRoad
-            ? `rgba(${Math.min(255, shade + 95)},${Math.min(255, shade + 65)},${shade + 24},${0.16 + Math.random() * 0.26})`
-            : `rgba(${shade},${shade},${shade + 6},${0.18 + Math.random() * 0.34})`;
-      const gSize = (1.1 + Math.random() * 2.1) * scale;
-      context.fillRect(Math.random() * size, Math.random() * size, gSize, gSize);
-    }
-
-    if (!isIceRoad && !isDesertRoad && !isMarsRoad) {
-      // Subtle hairline asphalt cracks for realism
-      for (let c = 0; c < 18; c += 1) {
-        let cx = Math.random() * size;
-        let cy = Math.random() * size;
-        context.strokeStyle = 'rgba(20, 24, 30, 0.22)';
-        context.lineWidth = 0.9 * scale;
-        context.beginPath();
-        context.moveTo(cx, cy);
-        for (let seg = 0; seg < 6; seg += 1) {
-          cx += (Math.random() - 0.5) * 28 * scale;
-          cy += (12 + Math.random() * 24) * scale;
-          context.lineTo(cx, cy);
-        }
-        context.stroke();
-      }
-    }
-
-    if (!isIceRoad) {
-      for (const lx of [0.24, 0.38, 0.62, 0.76]) {
-        const trackGrad = context.createLinearGradient(size * (lx - 0.055), 0, size * (lx + 0.055), 0);
-        trackGrad.addColorStop(0, 'rgba(10, 12, 16, 0)');
-        trackGrad.addColorStop(0.5, 'rgba(10, 12, 16, 0.10)');
-        trackGrad.addColorStop(1, 'rgba(10, 12, 16, 0)');
-        context.fillStyle = trackGrad;
-        context.fillRect(size * (lx - 0.055), 0, size * 0.11, size);
-      }
-    }
-
-    if (isIceRoad) {
-      for (let i = 0; i < 42; i += 1) {
-        let x = Math.random() * size;
-        let y = Math.random() * size;
-        context.strokeStyle = i % 2 === 0 ? 'rgba(245, 253, 255, 0.65)' : 'rgba(34, 102, 152, 0.48)';
-        context.lineWidth = 1.4 + Math.random() * 2.2;
-        context.beginPath();
-        context.moveTo(x, y);
-        for (let s = 0; s < 5; s += 1) {
-          x += (Math.random() - 0.5) * 44;
-          y += 12 + Math.random() * 26;
-          context.lineTo(x, y);
-        }
-        context.stroke();
-      }
-      const snowL = context.createLinearGradient(0, 0, size * 0.24, 0);
-      snowL.addColorStop(0, 'rgba(242, 251, 255, 0.82)');
-      snowL.addColorStop(1, 'rgba(242, 251, 255, 0)');
-      context.fillStyle = snowL;
-      context.fillRect(0, 0, size * 0.24, size);
-      const snowR = context.createLinearGradient(size, 0, size * 0.76, 0);
-      snowR.addColorStop(0, 'rgba(242, 251, 255, 0.82)');
-      snowR.addColorStop(1, 'rgba(242, 251, 255, 0)');
-      context.fillStyle = snowR;
-      context.fillRect(size * 0.76, 0, size * 0.24, size);
-      return;
-    }
-
-    if (isMoonRoad) {
-      for (let y = 0; y < size; y += 64) {
-        context.strokeStyle = 'rgba(14, 16, 20, 0.72)';
-        context.lineWidth = 3;
-        context.beginPath();
-        context.moveTo(0, y);
-        context.lineTo(size, y);
-        context.stroke();
-        context.strokeStyle = 'rgba(210, 220, 232, 0.22)';
-        context.lineWidth = 1.5;
-        context.beginPath();
-        context.moveTo(0, y + 3);
-        context.lineTo(size, y + 3);
-        context.stroke();
-      }
-      context.fillStyle = 'rgba(92, 225, 230, 0.52)';
-      for (let y = 14; y < size; y += 64) {
-        context.fillRect(14, y, 8, 18);
-        context.fillRect(size - 22, y, 8, 18);
-      }
-      return;
-    }
-
-    if (isMarsRoad) {
-      for (let y = 0; y < size; y += 64) {
-        context.strokeStyle = 'rgba(18, 8, 6, 0.68)';
-        context.lineWidth = 3;
-        context.beginPath();
-        context.moveTo(0, y);
-        context.lineTo(size, y);
-        context.stroke();
-        context.strokeStyle = 'rgba(235, 152, 108, 0.2)';
-        context.lineWidth = 1.5;
-        context.beginPath();
-        context.moveTo(0, y + 3);
-        context.lineTo(size, y + 3);
-        context.stroke();
-      }
-      context.strokeStyle = 'rgba(22, 10, 8, 0.38)';
-      context.lineWidth = 2;
-      for (let row = 0; row < size; row += 64) {
-        const offset = (row / 64) % 2 === 0 ? 0 : 64;
-        for (let x = offset; x < size; x += 128) {
-          context.beginPath();
-          context.moveTo(x, row);
-          context.lineTo(x, row + 64);
-          context.stroke();
-        }
-      }
-      context.fillStyle = 'rgba(255, 168, 76, 0.55)';
-      for (let y = 12; y < size; y += 64) {
-        context.fillRect(14, y, 9, 20);
-        context.fillRect(size - 23, y, 9, 20);
-      }
-      const leftDust = context.createLinearGradient(0, 0, size * 0.25, 0);
-      leftDust.addColorStop(0, 'rgba(198, 98, 56, 0.65)');
-      leftDust.addColorStop(0.6, 'rgba(176, 86, 50, 0.24)');
-      leftDust.addColorStop(1, 'rgba(176, 86, 50, 0)');
-      context.fillStyle = leftDust;
-      context.fillRect(0, 0, size * 0.25, size);
-      const rightDust = context.createLinearGradient(size, 0, size * 0.75, 0);
-      rightDust.addColorStop(0, 'rgba(198, 98, 56, 0.65)');
-      rightDust.addColorStop(0.6, 'rgba(176, 86, 50, 0.24)');
-      rightDust.addColorStop(1, 'rgba(176, 86, 50, 0)');
-      context.fillStyle = rightDust;
-      context.fillRect(size * 0.75, 0, size * 0.25, size);
-      return;
-    }
-
-    if (isDesertRoad) {
-      const sandL = context.createLinearGradient(0, 0, size * 0.26, 0);
-      sandL.addColorStop(0, 'rgba(224, 182, 114, 0.72)');
-      sandL.addColorStop(1, 'rgba(224, 182, 114, 0)');
-      context.fillStyle = sandL;
-      context.fillRect(0, 0, size * 0.26, size);
-      const sandR = context.createLinearGradient(size, 0, size * 0.74, 0);
-      sandR.addColorStop(0, 'rgba(224, 182, 114, 0.72)');
-      sandR.addColorStop(1, 'rgba(224, 182, 114, 0)');
-      context.fillStyle = sandR;
-      context.fillRect(size * 0.74, 0, size * 0.26, size);
-    }
-
-    if (isAmazonRoad) {
-      const mossL = context.createLinearGradient(0, 0, size * 0.24, 0);
-      mossL.addColorStop(0, 'rgba(44, 114, 52, 0.68)');
-      mossL.addColorStop(1, 'rgba(44, 114, 52, 0)');
-      context.fillStyle = mossL;
-      context.fillRect(0, 0, size * 0.24, size);
-      const mossR = context.createLinearGradient(size, 0, size * 0.76, 0);
-      mossR.addColorStop(0, 'rgba(44, 114, 52, 0.68)');
-      mossR.addColorStop(1, 'rgba(44, 114, 52, 0)');
-      context.fillStyle = mossR;
-      context.fillRect(size * 0.76, 0, size * 0.24, size);
-    }
-
-    if (isMountainRoad) {
-      const frostL = context.createLinearGradient(0, 0, size * 0.16, 0);
-      frostL.addColorStop(0, 'rgba(225, 238, 248, 0.45)');
-      frostL.addColorStop(1, 'rgba(225, 238, 248, 0)');
-      context.fillStyle = frostL;
-      context.fillRect(0, 0, size * 0.16, size);
-      const frostR = context.createLinearGradient(size, 0, size * 0.84, 0);
-      frostR.addColorStop(0, 'rgba(225, 238, 248, 0.45)');
-      frostR.addColorStop(1, 'rgba(225, 238, 248, 0)');
-      context.fillStyle = frostR;
-      context.fillRect(size * 0.84, 0, size * 0.16, size);
-    }
-
-    for (let i = 0; i < 24; i += 1) {
-      let x = Math.random() * size;
-      let y = Math.random() * size;
-      context.strokeStyle = 'rgba(6, 8, 12, 0.58)';
-      context.lineWidth = 0.9 + Math.random() * 1.6;
-      context.beginPath();
-      context.moveTo(x, y);
-      for (let segment = 0; segment < 6; segment += 1) {
-        x += (Math.random() - 0.5) * 32;
-        y += 10 + Math.random() * 24;
-        context.lineTo(x, y);
-      }
-      context.stroke();
-    }
-    for (let i = 0; i < 10; i += 1) {
-      const x = Math.random() * size;
-      context.strokeStyle = 'rgba(4, 6, 10, 0.16)';
-      context.lineWidth = 10 + Math.random() * 18;
-      context.beginPath();
-      context.moveTo(x, -20);
-      context.bezierCurveTo(x + 35, size * 0.3, x - 35, size * 0.7, x + 10, size + 20);
-      context.stroke();
-    }
-  });
-}
-
-/** Procedural roughness map for roads: glossy damp puddles/ice/polished tire tracks vs rough stone. */
-export function getRoadRoughnessTexture(kind: string) {
-  let cached = roadRoughnessCache.get(kind);
-  if (!cached) {
-    cached = markSharedTexture(
-      makeProceduralTexture(
-        512,
-        2,
-        64,
-        (ctx, size) => {
-          const isWet = kind === 'city' || kind === 'amazon';
-          const isIce = kind === 'ice';
-          ctx.fillStyle = isIce ? '#3a3a3a' : isWet ? '#787878' : '#d2d2d2';
-          ctx.fillRect(0, 0, size, size);
-          // Polished tire wear bands (darker = glossier)
-          for (const lx of [0.24, 0.38, 0.62, 0.76]) {
-            const g = ctx.createLinearGradient(size * (lx - 0.06), 0, size * (lx + 0.06), 0);
-            g.addColorStop(0, 'rgba(0,0,0,0)');
-            g.addColorStop(0.5, isWet ? 'rgba(20,20,20,0.58)' : 'rgba(60,60,60,0.3)');
-            g.addColorStop(1, 'rgba(0,0,0,0)');
-            ctx.fillStyle = g;
-            ctx.fillRect(size * (lx - 0.06), 0, size * 0.12, size);
-          }
-          // Damp rain sheen patches in City/Amazon or specular ice patches in Antarctica
-          const patchCount = isWet ? 48 : isIce ? 60 : 18;
-          for (let i = 0; i < patchCount; i += 1) {
-            const x = Math.random() * size;
-            const y = Math.random() * size;
-            const rx = 20 + Math.random() * 75;
-            const ry = 30 + Math.random() * 110;
-            const g = ctx.createRadialGradient(x, y, 4, x, y, Math.max(rx, ry));
-            g.addColorStop(0, isWet || isIce ? 'rgba(25,25,25,0.75)' : 'rgba(145,145,145,0.28)');
-            g.addColorStop(1, 'rgba(180,180,180,0)');
-            ctx.fillStyle = g;
-            ctx.beginPath();
-            ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          // Micro grain
-          for (let i = 0; i < 8000; i += 1) {
-            const v = Math.floor(140 + Math.random() * 115);
-            ctx.fillStyle = `rgba(${v},${v},${v},0.16)`;
-            ctx.fillRect(Math.random() * size, Math.random() * size, 2, 2);
-          }
-        },
-        true,
-      ),
-    );
-    roadRoughnessCache.set(kind, cached);
-  }
-  return cached;
-}
-
-/** Procedural linear bump map for asphalt grain and surface micro-relief. */
-export function getRoadBumpTexture(kind: string) {
-  let cached = roadBumpCache.get(kind);
-  if (!cached) {
-    cached = markSharedTexture(
-      makeProceduralTexture(
-        HD_TEX_SIZE,
-        2,
-        64,
-        (ctx, size) => {
-          const scale = size / 512;
-          ctx.fillStyle = '#808080';
-          ctx.fillRect(0, 0, size, size);
-          const count = Math.round(16000 * scale);
-          for (let i = 0; i < count; i += 1) {
-            const v = Math.floor(75 + Math.random() * 110);
-            ctx.fillStyle = `rgb(${v},${v},${v})`;
-            const s = (1.0 + Math.random() * 1.9) * scale;
-            ctx.fillRect(Math.random() * size, Math.random() * size, s, s);
-          }
-        },
-        true,
-      ),
-    );
-    roadBumpCache.set(kind, cached);
-  }
-  return cached;
-}
-
-export function makeBarkTexture() {
-  return makeProceduralTexture(512, 2, 5, (context, size) => {
-    context.fillStyle = '#5e3d2b';
-    context.fillRect(0, 0, size, size);
-    for (let i = 0; i < 4200; i += 1) {
-      const x = Math.random() * size;
-      const y = Math.random() * size;
-      context.strokeStyle = `rgba(${32 + Math.random() * 58},${22 + Math.random() * 38},${14 + Math.random() * 24},0.55)`;
-      context.lineWidth = 1.2 + Math.random() * 3.8;
-      context.beginPath();
-      context.moveTo(x, y);
-      context.lineTo(x + (Math.random() - 0.5) * 12, y + 18 + Math.random() * 68);
-      context.stroke();
-    }
-    // Deep bark ridges & mossy pockets
-    for (let i = 0; i < 65; i += 1) {
-      context.strokeStyle = i % 4 === 0 ? 'rgba(65, 112, 48, 0.42)' : 'rgba(20, 14, 10, 0.72)';
-      context.lineWidth = 2.5 + Math.random() * 2;
-      context.beginPath();
-      context.ellipse(Math.random() * size, Math.random() * size, 5 + Math.random() * 14, 14 + Math.random() * 32, 0, 0, Math.PI * 2);
-      context.stroke();
-    }
-  });
-}
-
-export function makeFoliageTexture() {
-  return makeProceduralTexture(512, 2, 2, (context, size) => {
-    context.fillStyle = '#245830';
-    context.fillRect(0, 0, size, size);
-    for (let i = 0; i < 11000; i += 1) {
-      const x = Math.random() * size;
-      const y = Math.random() * size;
-      context.save();
-      context.translate(x, y);
-      context.rotate(Math.random() * Math.PI);
-      context.fillStyle = `rgba(${22 + Math.random() * 52},${78 + Math.random() * 115},${30 + Math.random() * 58},0.72)`;
-      context.beginPath();
-      context.ellipse(0, 0, 2 + Math.random() * 6, 1 + Math.random() * 2.5, 0, 0, Math.PI * 2);
-      context.fill();
-      context.restore();
-    }
-  });
-}
-
-export function makeStoneTexture(baseColor: string, repeatX: number, repeatY: number) {
-  return makeProceduralTexture(512, repeatX, repeatY, (context, size) => {
-    context.fillStyle = baseColor;
-    context.fillRect(0, 0, size, size);
-    for (let i = 0; i < 24000; i += 1) {
-      const shade = Math.floor(48 + Math.random() * 118);
-      context.fillStyle = `rgba(${shade},${shade + 5},${shade},${0.14 + Math.random() * 0.32})`;
-      context.fillRect(Math.random() * size, Math.random() * size, 1.5 + Math.random() * 4.5, 1.5 + Math.random() * 4.5);
-    }
-    for (let i = 0; i < 95; i += 1) {
-      let x = Math.random() * size;
-      let y = Math.random() * size;
-      context.strokeStyle = i % 3 === 0 ? 'rgba(215, 222, 226, 0.25)' : 'rgba(20, 24, 22, 0.58)';
-      context.lineWidth = 1.2 + Math.random() * 3;
-      context.beginPath();
-      context.moveTo(x, y);
-      for (let segment = 0; segment < 6; segment += 1) {
-        x += (Math.random() - 0.5) * 48;
-        y += (Math.random() - 0.5) * 48;
-        context.lineTo(x, y);
-      }
-      context.stroke();
-    }
-    for (let i = 0; i < 150; i += 1) {
-      context.fillStyle = 'rgba(65, 108, 52, 0.22)';
-      context.beginPath();
-      context.ellipse(Math.random() * size, Math.random() * size, 6 + Math.random() * 22, 4 + Math.random() * 14, Math.random() * Math.PI, 0, Math.PI * 2);
-      context.fill();
-    }
-  });
-}
-
-/** Crisp 512x512 terrain textures tailored per biome (fast procedural build). */
-export function makeLevelTerrainTexture(baseColor: string, kind: string) {
-  return makeProceduralTexture(512, 34, 34, (context, size) => {
-    context.fillStyle = baseColor;
-    context.fillRect(0, 0, size, size);
-    for (let i = 0; i < 8500; i += 1) {
-      const light = Math.random() > 0.5;
-      context.fillStyle = light ? `rgba(255,255,255,${Math.random() * 0.14})` : `rgba(0,0,0,${Math.random() * 0.18})`;
-      context.fillRect(Math.random() * size, Math.random() * size, 1.5 + Math.random() * 3.5, 1.5 + Math.random() * 3.5);
-    }
-
-    if (kind === 'city') {
-      context.fillStyle = '#38414a';
-      context.fillRect(0, 0, size, size);
-      for (let y = 0; y < size; y += 64) {
-        for (let x = 0; x < size; x += 64) {
-          const shade = 52 + ((x * 7 + y * 13) % 24);
-          context.fillStyle = `rgb(${shade}, ${shade + 7}, ${shade + 14})`;
-          context.fillRect(x + 2, y + 2, 60, 60);
-        }
-      }
-      context.strokeStyle = 'rgba(14, 18, 24, 0.55)';
-      context.lineWidth = 3;
-      for (let line = 0; line < size; line += 64) {
-        context.beginPath();
-        context.moveTo(line, 0);
-        context.lineTo(line, size);
-        context.stroke();
-        context.beginPath();
-        context.moveTo(0, line);
-        context.lineTo(size, line);
-        context.stroke();
-      }
-      for (let i = 0; i < 4500; i += 1) {
-        context.fillStyle = Math.random() > 0.5 ? 'rgba(200,220,240,0.08)' : 'rgba(10,14,20,0.14)';
-        context.fillRect(Math.random() * size, Math.random() * size, 2, 2);
-      }
-    }
-
-    if (kind === 'ice') {
-      for (let y = 0; y < size; y += 16) {
-        const wave = Math.sin(y * 0.07) * 12;
-        context.strokeStyle = 'rgba(255, 255, 255, 0.42)';
-        context.lineWidth = 3;
-        context.beginPath();
-        context.moveTo(-10, y);
-        context.bezierCurveTo(size * 0.33, y + wave, size * 0.66, y - wave, size + 10, y);
-        context.stroke();
-        context.strokeStyle = 'rgba(120, 185, 215, 0.28)';
-        context.lineWidth = 2.5;
-        context.beginPath();
-        context.moveTo(-10, y + 4);
-        context.bezierCurveTo(size * 0.33, y + 4 + wave, size * 0.66, y + 4 - wave, size + 10, y + 4);
-        context.stroke();
-      }
-      for (let i = 0; i < 80; i += 1) {
-        let x = Math.random() * size;
-        let y = Math.random() * size;
-        context.strokeStyle = i % 3 === 0 ? 'rgba(255,255,255,0.62)' : 'rgba(58, 138, 188, 0.44)';
-        context.lineWidth = 1.2 + Math.random() * 2.2;
-        context.beginPath();
-        context.moveTo(x, y);
-        for (let segment = 0; segment < 5; segment += 1) {
-          x += (Math.random() - 0.5) * 48;
-          y += (Math.random() - 0.5) * 48;
-          context.lineTo(x, y);
-        }
-        context.stroke();
-      }
-    }
-
-    if (kind === 'mars') {
-      for (let i = 0; i < 42; i += 1) {
-        const x = Math.random() * size;
-        const y = Math.random() * size;
-        const rx = 24 + Math.random() * 68;
-        const ry = 14 + Math.random() * 40;
-        const g = context.createRadialGradient(x, y, 2, x, y, rx);
-        if (i % 3 === 0) {
-          g.addColorStop(0, 'rgba(54, 18, 12, 0.36)');
-          g.addColorStop(1, 'rgba(54, 18, 12, 0)');
-        } else if (i % 3 === 1) {
-          g.addColorStop(0, 'rgba(232, 122, 68, 0.3)');
-          g.addColorStop(1, 'rgba(232, 122, 68, 0)');
-        } else {
-          g.addColorStop(0, 'rgba(138, 52, 32, 0.28)');
-          g.addColorStop(1, 'rgba(138, 52, 32, 0)');
-        }
-        context.fillStyle = g;
-        context.beginPath();
-        context.ellipse(x, y, rx, ry, Math.random() * Math.PI, 0, Math.PI * 2);
-        context.fill();
-      }
-      for (let y = 0; y < size; y += 12) {
-        const wave = Math.sin(y * 0.08) * 14 + Math.cos(y * 0.04) * 7;
-        context.strokeStyle = 'rgba(250, 162, 106, 0.34)';
-        context.lineWidth = 3;
-        context.beginPath();
-        context.moveTo(-10, y);
-        context.bezierCurveTo(size * 0.33, y + wave, size * 0.66, y - wave, size + 10, y);
-        context.stroke();
-        context.strokeStyle = 'rgba(42, 14, 9, 0.38)';
-        context.lineWidth = 2.5;
-        context.beginPath();
-        context.moveTo(-10, y + 4);
-        context.bezierCurveTo(size * 0.33, y + 4 + wave, size * 0.66, y + 4 - wave, size + 10, y + 4);
-        context.stroke();
-      }
-      for (let i = 0; i < 1200; i += 1) {
-        const dark = Math.random() > 0.42;
-        context.fillStyle = dark ? 'rgba(34, 13, 9, 0.56)' : 'rgba(244, 166, 114, 0.44)';
-        const s = 1.2 + Math.random() * 2.8;
-        context.fillRect(Math.random() * size, Math.random() * size, s, s);
-      }
-    } else if (kind === 'moon') {
-      for (let i = 0; i < 85; i += 1) {
-        const x = Math.random() * size;
-        const y = Math.random() * size;
-        const radius = 4 + Math.random() * 22;
-        const cg = context.createRadialGradient(x - radius * 0.25, y - radius * 0.2, 1, x, y, radius);
-        cg.addColorStop(0, 'rgba(18, 20, 24, 0.36)');
-        cg.addColorStop(0.75, 'rgba(42, 44, 48, 0.22)');
-        cg.addColorStop(1, 'rgba(225, 228, 232, 0.24)');
-        context.fillStyle = cg;
-        context.beginPath();
-        context.arc(x, y, radius, 0, Math.PI * 2);
-        context.fill();
-        context.strokeStyle = 'rgba(235, 238, 242, 0.22)';
-        context.lineWidth = 1.5;
-        context.stroke();
-      }
-    }
-
-    if (kind === 'desert') {
-      for (let i = 0; i < 32; i += 1) {
-        const x = Math.random() * size;
-        const y = Math.random() * size;
-        const r = 24 + Math.random() * 64;
-        const g = context.createRadialGradient(x, y, 2, x, y, r);
-        g.addColorStop(0, i % 2 === 0 ? 'rgba(248, 208, 138, 0.28)' : 'rgba(148, 96, 46, 0.24)');
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        context.fillStyle = g;
-        context.beginPath();
-        context.arc(x, y, r, 0, Math.PI * 2);
-        context.fill();
-      }
-      for (let y = 0; y < size; y += 12) {
-        const wave = Math.sin(y * 0.07) * 16;
-        context.strokeStyle = 'rgba(255, 228, 168, 0.34)';
-        context.lineWidth = 3;
-        context.beginPath();
-        context.moveTo(-20, y);
-        context.bezierCurveTo(size * 0.3, y - wave, size * 0.7, y + wave, size + 20, y);
-        context.stroke();
-        context.strokeStyle = 'rgba(118, 76, 36, 0.28)';
-        context.lineWidth = 2.5;
-        context.beginPath();
-        context.moveTo(-20, y + 4);
-        context.bezierCurveTo(size * 0.3, y + 4 - wave, size * 0.7, y + 4 + wave, size + 20, y + 4);
-        context.stroke();
-      }
-    }
-
-    if (kind === 'mountain') {
-      for (let i = 0; i < 42; i += 1) {
-        const x = Math.random() * size;
-        const y = Math.random() * size;
-        const r = 14 + Math.random() * 40;
-        const g = context.createRadialGradient(x, y, 2, x, y, r);
-        g.addColorStop(0, i % 3 === 0 ? 'rgba(238, 248, 255, 0.45)' : 'rgba(56, 64, 70, 0.34)');
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        context.fillStyle = g;
-        context.beginPath();
-        context.arc(x, y, r, 0, Math.PI * 2);
-        context.fill();
-      }
-      for (let i = 0; i < 110; i += 1) {
-        const y = Math.random() * size;
-        context.strokeStyle = i % 3 === 0 ? 'rgba(235, 246, 255, 0.34)' : 'rgba(30, 36, 42, 0.32)';
-        context.lineWidth = 1.2 + Math.random() * 3;
-        context.beginPath();
-        context.moveTo(0, y);
-        context.lineTo(size, y + (Math.random() - 0.5) * 35);
-        context.stroke();
-      }
-    }
-
-    if (kind === 'amazon') {
-      for (let i = 0; i < 38; i += 1) {
-        const x = Math.random() * size;
-        const y = Math.random() * size;
-        const r = 18 + Math.random() * 48;
-        const g = context.createRadialGradient(x, y, 2, x, y, r);
-        g.addColorStop(0, i % 2 === 0 ? 'rgba(24, 96, 44, 0.42)' : 'rgba(54, 42, 26, 0.34)');
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        context.fillStyle = g;
-        context.beginPath();
-        context.arc(x, y, r, 0, Math.PI * 2);
-        context.fill();
-      }
-      for (let i = 0; i < 2800; i += 1) {
-        context.save();
-        context.translate(Math.random() * size, Math.random() * size);
-        context.rotate(Math.random() * Math.PI);
-        context.fillStyle = `rgba(${18 + Math.random() * 44},${86 + Math.random() * 124},${28 + Math.random() * 52},0.56)`;
-        context.beginPath();
-        context.ellipse(0, 0, 2 + Math.random() * 5, 1 + Math.random() * 2.5, 0, 0, Math.PI * 2);
-        context.fill();
-        context.restore();
-      }
-    }
-  });
-}
-
-export function getTerrainTexture() {
-  if (!terrainTextureCache) {
-    terrainTextureCache = markSharedTexture(makeTerrainTexture());
-  }
-  return terrainTextureCache;
-}
-
-export function getRoadTexture(baseColor = '#6b737d') {
-  let cached = roadTextureCache.get(baseColor);
-  if (!cached) {
-    cached = markSharedTexture(makeRoadTexture(baseColor));
-    roadTextureCache.set(baseColor, cached);
-  }
-  return cached;
-}
-
-export function getBarkTexture() {
-  if (!barkTextureCache) {
-    barkTextureCache = markSharedTexture(makeBarkTexture());
-  }
-  return barkTextureCache;
-}
-
-export function getFoliageTexture() {
-  if (!foliageTextureCache) {
-    foliageTextureCache = markSharedTexture(makeFoliageTexture());
-  }
-  return foliageTextureCache;
-}
-
-export function getStoneTexture(baseColor: string, repeatX: number, repeatY: number) {
-  const key = `${baseColor}|${repeatX}|${repeatY}`;
-  let cached = stoneTextureCache.get(key);
-  if (!cached) {
-    cached = markSharedTexture(makeStoneTexture(baseColor, repeatX, repeatY));
-    stoneTextureCache.set(key, cached);
-  }
-  return cached;
-}
-
-export function getLevelTerrainTexture(baseColor: string, kind: string) {
-  const key = `${baseColor}|${kind}`;
-  let cached = levelTerrainTextureCache.get(key);
-  if (!cached) {
-    cached = markSharedTexture(makeLevelTerrainTexture(baseColor, kind));
-    levelTerrainTextureCache.set(key, cached);
-  }
-  return cached;
 }
 
 /** High-resolution 1024x1024 Sedimentary Martian canyon strata texture (Valles Marineris cliffs & arches). */
@@ -1386,13 +688,30 @@ export function getCryoTankTexture() {
 
 export function cloneTextureWithRepeat(texture: THREE.Texture, repeatX: number, repeatY: number) {
   const clone = texture.clone();
+  clone.source = texture.source;
   clone.userData = { ...texture.userData, sharedTexture: false };
   clone.repeat.set(repeatX, repeatY);
-  clone.needsUpdate = true;
+  clone.needsUpdate = Boolean(texture.image);
+  const baseKey = pbrTextureToBaseKey.get(texture);
+  if (baseKey) {
+    const list = pbrBaseVariants.get(baseKey);
+    if (list) list.push(clone);
+    else pbrBaseVariants.set(baseKey, [clone]);
+  }
   return clone;
 }
 
-export function makeTextSprite(text: string, background = '#ff5a36', foreground = '#ffffff') {
+/**
+ * Fixed 3D signboard mesh (no camera billboarding) with illuminated front & back faces.
+ */
+export function makeTextBoard(
+  text: string,
+  background = '#1c120d',
+  foreground = '#ffd166',
+  width = 10,
+  height = 2.5,
+  depth = 0.24,
+) {
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
   canvas.height = 256;
@@ -1403,7 +722,7 @@ export function makeTextSprite(text: string, background = '#ff5a36', foreground 
   context.lineWidth = 12;
   context.strokeRect(18, 18, canvas.width - 36, canvas.height - 36);
   context.shadowColor = foreground;
-  context.shadowBlur = 18;
+  context.shadowBlur = 16;
   context.fillStyle = foreground;
   context.font = 'bold 96px Arial';
   context.textAlign = 'center';
@@ -1411,9 +730,19 @@ export function makeTextSprite(text: string, background = '#ff5a36', foreground 
   context.fillText(text, canvas.width / 2, canvas.height / 2, canvas.width - 88);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true }));
-  sprite.scale.set(14, 3.5, 1);
-  return sprite;
+  const faceMat = new THREE.MeshStandardMaterial({
+    map: texture,
+    emissiveMap: texture,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.42,
+    roughness: 0.45,
+  });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x261d18, metalness: 0.45, roughness: 0.55 });
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(width, height, depth),
+    [frameMat, frameMat, frameMat, frameMat, faceMat, faceMat],
+  );
+  return mesh;
 }
 
 export function getAtmosphereTexture(kind: AtmosphereKind) {

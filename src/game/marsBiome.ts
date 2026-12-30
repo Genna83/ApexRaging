@@ -19,7 +19,7 @@ import {
   getSciFiMetalTexture,
   getSolarCellTexture,
   getSpaceshipHullTexture,
-  makeTextSprite,
+  makeTextBoard,
 } from './textures';
 import { registerAmbientSound, ROAD_HALF_WIDTH } from './types';
 import {
@@ -348,9 +348,8 @@ export function buildMarsBiome(target: THREE.Group, random: () => number) {
     }
 
     if (z === 464) {
-      const holoSign = makeTextSprite('OLYMPUS SECTOR · 0.5G', '#0d1e2b', '#5ce1e6');
-      holoSign.scale.set(11.5, 2.6, 1);
-      holoSign.position.set(0, 10.3, 0.2);
+      const holoSign = makeTextBoard('OLYMPUS SECTOR · 0.5G', '#0d1e2b', '#5ce1e6', 11.5, 2.6, 0.3);
+      holoSign.position.set(0, 10.2, 0);
       arch.add(holoSign);
     }
 

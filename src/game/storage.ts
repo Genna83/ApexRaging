@@ -1,4 +1,4 @@
-import { CameraMode, MusicTrackId } from './types';
+import { type CameraMode, type MusicTrackId } from './types';
 
 export const RECORDS_STORAGE_KEY = 'apex_racing_records_v1';
 export const SETTINGS_STORAGE_KEY = 'apex_racing_settings_v1';

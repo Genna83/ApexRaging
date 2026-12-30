@@ -10,12 +10,12 @@ import {
   buildAntarcticaBiome,
   buildMoonBiome,
 } from './exoticBiomes';
-import { addBox } from './geometry';
-import { addGlowHalo, addPulsePointLight } from './lighting';
+import { addBox, mergeStaticMeshes } from './geometry';
+import { addGlowHalo, addPulsePointLight, finalizeGlowHalos } from './lighting';
 import { buildMarsBiome } from './marsBiome';
 import { buildEnvironmentColliders } from './colliders';
 import {
-  RoadCircuitBridge,
+  type RoadCircuitBridge,
   setActiveRoadCircuit,
   setActiveRoadLevelIndex,
 } from './road';
@@ -23,12 +23,12 @@ import {
   getPbrMaterialSet,
   getPbrRoadSet,
   getPbrTerrainSet,
-  makeTextSprite,
+  makeTextBoard,
 } from './textures';
 import {
   clamp,
   LEVELS,
-  LevelTheme,
+  type LevelTheme,
   ROAD_HALF_WIDTH,
   ROAD_VISUAL_END_Z,
   ROAD_VISUAL_START_Z,
@@ -596,6 +596,7 @@ function createClosedCurbRibbon(
   side: -1 | 1,
   width: number,
   yOffset: number,
+  detail?: LevelTheme['detail'],
 ) {
   const count = circuit.sampleCount;
   const half = width * 0.5;
@@ -631,9 +632,10 @@ function createClosedCurbRibbon(
     positions.push(ax, y0, az, bx, y0, bz, cx, y1, cz, bx, y0, bz, dx, y1, dz, cx, y1, cz);
 
     const isRed = Math.floor(i / 2) % 2 === 0;
-    const r = isRed ? 0.91 : 0.96;
-    const g = isRed ? 0.29 : 0.95;
-    const b = isRed ? 0.23 : 0.87;
+    const isDesert = detail === 'desert';
+    const r = isDesert ? (isRed ? 0.83 : 0.56) : isRed ? 0.91 : 0.96;
+    const g = isDesert ? (isRed ? 0.55 : 0.27) : isRed ? 0.29 : 0.95;
+    const b = isDesert ? (isRed ? 0.30 : 0.14) : isRed ? 0.23 : 0.87;
     for (let v = 0; v < 6; v += 1) {
       colors.push(r, g, b);
     }
@@ -704,9 +706,9 @@ function buildCircuitRoadDetails(circuit: CircuitData, theme: LevelTheme, target
   const rot = new THREE.Euler(0, 0, 0, 'YXZ');
   const one = new THREE.Vector3(1, 1, 1);
 
-  // 1. Continuous alternating Red & White curbs on BOTH sides of the circuit (zero overlap / z-fighting)
-  target.add(createClosedCurbRibbon(circuit, -1, 1.05, 0.12));
-  target.add(createClosedCurbRibbon(circuit, 1, 1.05, 0.12));
+  // 1. Continuous alternating curbs on BOTH sides of the circuit (sandstone/terracotta in desert, red/white elsewhere)
+  target.add(createClosedCurbRibbon(circuit, -1, 1.05, 0.175, theme.detail));
+  target.add(createClosedCurbRibbon(circuit, 1, 1.05, 0.175, theme.detail));
 
   // 3. Glowing roadside Cat's-Eye reflectors (identical colors/emissive to worldBuilder.ts)
   const catStep = 16;
@@ -746,12 +748,12 @@ function buildCircuitRoadDetails(circuit: CircuitData, theme: LevelTheme, target
   for (let i = 0; i < catCount; i += 1) {
     const s = i * catStep + 4;
     const ptL = circuitPointAt(circuit, s, -(circuit.halfWidth - 0.45));
-    pos.set(ptL.pos.x, ptL.pos.y + 0.13, ptL.pos.z);
+    pos.set(ptL.pos.x, ptL.pos.y + 0.18, ptL.pos.z);
     rot.set(ptL.pitch, ptL.heading, 0, 'YXZ');
     setInstanceMatrix(leftCatMesh, i, pos, rot, one, dummy);
 
     const ptR = circuitPointAt(circuit, s, circuit.halfWidth - 0.45);
-    pos.set(ptR.pos.x, ptR.pos.y + 0.13, ptR.pos.z);
+    pos.set(ptR.pos.x, ptR.pos.y + 0.18, ptR.pos.z);
     setInstanceMatrix(rightCatMesh, i, pos, rot, one, dummy);
   }
   leftCatMesh.instanceMatrix.needsUpdate = true;
@@ -766,14 +768,6 @@ function buildCircuitRoadDetails(circuit: CircuitData, theme: LevelTheme, target
     const railCount = Math.floor(circuit.totalLength / railStep);
     const total = railCount * 2;
     const metalPbr = getPbrMaterialSet('metal_clean', 4, 1);
-    const railMat = new THREE.MeshStandardMaterial({
-      color: theme.detail === 'city' ? 0xe8f0f5 : 0xd6dfe6,
-      map: metalPbr.map,
-      normalMap: metalPbr.normalMap,
-      roughnessMap: metalPbr.roughnessMap,
-      metalness: 0.68,
-      roughness: 0.36,
-    });
     const postMat = new THREE.MeshStandardMaterial({
       color: 0x8d97a1,
       map: metalPbr.map,
@@ -916,11 +910,11 @@ function buildStartFinishGantry(circuit: CircuitData, theme: LevelTheme, target:
   gate.rotation.set(start.pitch, start.heading, 0, 'YXZ');
   target.add(gate);
 
-  // Checkered finish grid (matches Sfida Evoluzione portal aesthetics)
+  // Checkered finish grid (raised cleanly above road polygonOffset so it never clips/z-fights!)
   for (let x = -8; x <= 8; x += 1) {
     for (let z = -1; z <= 1; z += 1) {
       const color = (Math.round(x) + Math.round(z)) % 2 === 0 ? 0xf4f1de : 0x151a20;
-      const tile = addBox(gate, [0.95, 0.04, 0.95], [x, 0.12, z], color, { basic: true });
+      const tile = addBox(gate, [0.95, 0.05, 0.95], [x, 0.155, z], color, { basic: true });
       tile.userData.noCollision = true;
     }
   }
@@ -932,11 +926,11 @@ function buildStartFinishGantry(circuit: CircuitData, theme: LevelTheme, target:
     for (const lane of [-3.1, 3.1]) {
       const pt = circuitPointAt(circuit, sPos, lane);
       const box = new THREE.Group();
-      box.position.set(pt.pos.x, pt.pos.y + 0.12, pt.pos.z);
+      box.position.set(pt.pos.x, pt.pos.y + 0.15, pt.pos.z);
       box.rotation.set(pt.pitch, pt.heading, 0, 'YXZ');
-      const frontBar = addBox(box, [2.6, 0.035, 0.24], [0, 0, -2.5], 0xf7f7f2, { basic: true });
-      const leftBar = addBox(box, [0.22, 0.035, 2.2], [-1.2, 0, -1.5], 0xf7f7f2, { basic: true });
-      const rightBar = addBox(box, [0.22, 0.035, 2.2], [1.2, 0, -1.5], 0xf7f7f2, { basic: true });
+      const frontBar = addBox(box, [2.6, 0.04, 0.24], [0, 0, -2.5], 0xf7f7f2, { basic: true });
+      const leftBar = addBox(box, [0.22, 0.04, 2.2], [-1.2, 0, -1.5], 0xf7f7f2, { basic: true });
+      const rightBar = addBox(box, [0.22, 0.04, 2.2], [1.2, 0, -1.5], 0xf7f7f2, { basic: true });
       frontBar.userData.noCollision = true;
       leftBar.userData.noCollision = true;
       rightBar.userData.noCollision = true;
@@ -944,10 +938,11 @@ function buildStartFinishGantry(circuit: CircuitData, theme: LevelTheme, target:
     }
   }
 
-  const accent = 0x5ce1e6;
+  const isDesert = theme.detail === 'desert';
+  const accent = isDesert ? 0xffb347 : 0x5ce1e6;
   const spanHalf = circuit.halfWidth + 0.8;
   for (const x of [-spanHalf, spanHalf]) {
-    addBox(gate, [0.6, 8.6, 0.6], [x, 4.3, 0], 0x2a333d, { metalness: 0.75, roughness: 0.3 });
+    addBox(gate, [0.6, 8.6, 0.6], [x, 4.3, 0], isDesert ? 0x453020 : 0x2a333d, { metalness: 0.65, roughness: 0.35 });
     addBox(gate, [0.22, 6.8, 0.22], [x * 0.94, 4.0, 0.28], accent, {
       emissive: accent,
       emissiveIntensity: 2.0,
@@ -958,15 +953,21 @@ function buildStartFinishGantry(circuit: CircuitData, theme: LevelTheme, target:
     });
     addGlowHalo(gate, x, 7.9, 0.3, accent, 5.5, 0.72, target);
   }
-  addBox(gate, [spanHalf * 2 + 1.2, 0.7, 0.7], [0, 8.6, 0], 0x2a333d, { metalness: 0.75, roughness: 0.3 });
+  addBox(gate, [spanHalf * 2 + 1.2, 0.7, 0.7], [0, 8.6, 0], isDesert ? 0x453020 : 0x2a333d, { metalness: 0.65, roughness: 0.35 });
   addBox(gate, [spanHalf * 2 - 0.8, 0.24, 0.26], [0, 8.15, 0.3], accent, {
     emissive: accent,
     emissiveIntensity: 2.2,
   });
   addPulsePointLight(target, gate, 0, 7.7, 1.2, accent, 36, 36, 2.2, 0);
-  const banner = makeTextSprite(`CIRCUITO · ${theme.name}`, '#0f202b', '#5ce1e6');
-  banner.scale.set(13.2, 3.1, 1);
-  banner.position.set(0, 10.6, 0.65);
+  const banner = makeTextBoard(
+    `CIRCUITO · ${theme.name}`,
+    isDesert ? '#24150a' : '#0f202b',
+    isDesert ? '#ffd166' : '#5ce1e6',
+    13.2,
+    3.1,
+    0.34,
+  );
+  banner.position.set(0, 10.5, 0);
   gate.add(banner);
 }
 
@@ -1029,7 +1030,7 @@ export function buildCircuitWorld(levelIndex: number, targetEnvironment: THREE.G
     polygonOffsetUnits: -1,
   });
   const lineMat = new THREE.MeshStandardMaterial({
-    color: 0xf6f3e4,
+    color: theme.detail === 'desert' ? 0xc28a52 : 0xf6f3e4,
     emissive: theme.detail === 'city' || theme.detail === 'moon' ? 0x3b4858 : 0x000000,
     emissiveIntensity: theme.detail === 'city' || theme.detail === 'moon' ? 0.6 : 0,
     roughness: 0.7,
@@ -1087,6 +1088,7 @@ export function buildCircuitWorld(levelIndex: number, targetEnvironment: THREE.G
   }
 
   const startPos = circuit.samples[0].pos;
+  finalizeGlowHalos(targetEnvironment);
   buildEnvironmentColliders(
     targetEnvironment,
     (x, z) => {
@@ -1095,6 +1097,8 @@ export function buildCircuitWorld(levelIndex: number, targetEnvironment: THREE.G
       return circuitTerrainHeight(circuit, x, z);
     },
     [{ x: startPos.x, z: startPos.z, radius: 7 }],
+    (x, z, pad) => projectOntoCircuit(circuit, x, z).distance < circuit.halfWidth - 0.15 + pad,
   );
+  mergeStaticMeshes(targetEnvironment);
   return circuit;
 }

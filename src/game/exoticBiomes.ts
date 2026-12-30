@@ -6,8 +6,6 @@ import {
   getMayanStoneTexture,
   getPolarPodEmissiveTexture,
   getPolarPodTexture,
-  getTropicalBarkTexture,
-  getTropicalCanopyTexture,
   getUsFlagTexture,
 } from './biomeTextures';
 import { getPbrMaterialSet } from './textures';
@@ -33,7 +31,7 @@ import {
   getSciFiMetalTexture,
   getSolarCellTexture,
   getSpaceshipHullTexture,
-  makeTextSprite,
+  makeTextBoard,
 } from './textures';
 import { ROAD_HALF_WIDTH } from './types';
 import {
@@ -716,9 +714,8 @@ export function buildAmazonBiome(target: THREE.Group, random: () => number) {
     crown.position.set(0, 12.3, 0);
     arch.add(lintel, crown);
     if (az === 455) {
-      const sign = makeTextSprite('EL DORADO TEMPLE', '#14261a', '#ffd166');
-      sign.scale.set(10.5, 2.4, 1);
-      sign.position.set(0, 14.5, 0.6);
+      const sign = makeTextBoard('EL DORADO TEMPLE', '#14261a', '#ffd166', 10.5, 2.4, 0.32);
+      sign.position.set(0, 14.3, 0.25);
       arch.add(sign);
     }
     target.add(arch);
@@ -1001,9 +998,8 @@ export function buildMoonBiome(target: THREE.Group, random: () => number) {
       addPulsePointLight(target, arch, 0, 8.2, 0, 0x5ce1e6, 56, 44, 2.0, 0);
     }
     if (z === 470) {
-      const sign = makeTextSprite('TRANQUILITY BASE · 0.28G', '#0b101c', '#5ce1e6');
-      sign.scale.set(12, 2.6, 1);
-      sign.position.set(0, 10.9, 0.3);
+      const sign = makeTextBoard('TRANQUILITY BASE · 0.28G', '#0b101c', '#5ce1e6', 12, 2.6, 0.3);
+      sign.position.set(0, 10.7, 0);
       arch.add(sign);
     }
     target.add(arch);

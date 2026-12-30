@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { getPbrMaterialSet } from './textures';
 import {
   LEVELS,
-  LevelTheme,
+  type LevelTheme,
   ROAD_END_Z,
   ROAD_HALF_WIDTH,
   ROAD_START_Z,

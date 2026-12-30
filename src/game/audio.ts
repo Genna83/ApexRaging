@@ -1,13 +1,13 @@
 import {
-  AmbientSoundKind,
+  type AmbientSoundKind,
   CAR_MODELS,
   clamp,
-  EngineAudioLayer,
+  type EngineAudioLayer,
   LEVELS,
-  LevelTheme,
+  type LevelTheme,
   midiToFrequency,
   MUSIC_TRACKS,
-  MusicTrackId,
+  type MusicTrackId,
 } from './types';
 
 export interface AudioFrameState {
@@ -149,7 +149,6 @@ export class AudioEngine {
   private musicTrack: MusicTrackId = 'synthwave';
   private audioSources: (OscillatorNode | AudioBufferSourceNode)[] = [];
   private nextBirdTime = 0;
-  private nextAnimalCallTime = 0;
   private nextTrainHornTime = 0;
   private trainProxGain: GainNode | null = null;
   private pumpProxGain: GainNode | null = null;
@@ -396,7 +395,6 @@ export class AudioEngine {
     this.musicGain = musicGain;
 
     this.nextBirdTime = context.currentTime + 3;
-    this.nextAnimalCallTime = context.currentTime + 1.5;
     this.nextTrainHornTime = context.currentTime + 4;
     this.nextMusicStepTime = context.currentTime + 0.1;
 
@@ -545,6 +543,17 @@ export class AudioEngine {
     rocketSub.start();
     this.audioSources.push(rocketSrc, rocketSub);
     this.rocketProxGain = rocketProxGain;
+  }
+
+  setSoundEnabled(enabled: boolean) {
+    if (this.soundOn === enabled) return this.soundOn;
+    this.soundOn = enabled;
+    if (this.audioContext && this.masterGain) {
+      const now = this.audioContext.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setTargetAtTime(this.soundOn ? 0.65 : 0, now, 0.04);
+    }
+    return this.soundOn;
   }
 
   toggleSound() {
@@ -710,7 +719,7 @@ export class AudioEngine {
 
   updateProximityAmbience(
     levels: Partial<Record<AmbientSoundKind, number>>,
-    biomeDetail: LevelTheme['detail'],
+    _biomeDetail: LevelTheme['detail'],
     cockpit: boolean,
   ) {
     const context = this.audioContext;
@@ -757,54 +766,6 @@ export class AudioEngine {
       osc.stop(now + 0.9);
       this.autoDisconnect(osc, filter, g);
     }
-  }
-
-  private playAnimalCall(
-    context: AudioContext,
-    now: number,
-    biomeDetail: LevelTheme['detail'],
-    volume: number,
-  ) {
-    if (!this.masterGain) return;
-    const osc = context.createOscillator();
-    const g = context.createGain();
-    const isIce = biomeDetail === 'ice';
-    const isAmazon = biomeDetail === 'amazon';
-    const isForest = biomeDetail === 'forest' || biomeDetail === 'mountain';
-    if (isIce) {
-      // Penguin squawk
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(540 + Math.random() * 140, now);
-      osc.frequency.exponentialRampToValueAtTime(380, now + 0.22);
-    } else if (isAmazon) {
-      // Macaw tropical call
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(1150 + Math.random() * 300, now);
-      osc.frequency.exponentialRampToValueAtTime(760, now + 0.18);
-    } else if (isForest) {
-      // Low grazing cow/deer call
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(185 + Math.random() * 35, now);
-      osc.frequency.linearRampToValueAtTime(145, now + 0.45);
-    } else {
-      // Desert camel / wildlife grunt
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(240 + Math.random() * 45, now);
-      osc.frequency.exponentialRampToValueAtTime(165, now + 0.34);
-    }
-    const filter = context.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = isAmazon ? 2800 : isIce ? 1900 : 950;
-    const dur = isIce || isAmazon ? 0.25 : 0.48;
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(volume, now + 0.04);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-    osc.connect(filter);
-    filter.connect(g);
-    g.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + dur + 0.04);
-    this.autoDisconnect(osc, filter, g);
   }
 
   private updateMusic(

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { clamp, RaceCar } from './types';
+import { clamp, type RaceCar } from './types';
 
 const boxMaterialCache = new Map<string, THREE.Material>();
 
