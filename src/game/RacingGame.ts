@@ -767,7 +767,7 @@ export class RacingGame {
         this.setAutoAccel(!this.autoAccel);
         break;
       case 'cycleLaps': {
-        const lapChoices = [2, 3, 5];
+        const lapChoices = [1, 3, 5, 10];
         const idx = lapChoices.indexOf(this.vrRaceLaps);
         this.vrRaceLaps = lapChoices[(idx + 1) % lapChoices.length];
         break;

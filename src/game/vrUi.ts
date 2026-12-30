@@ -89,7 +89,7 @@ interface ButtonRect {
 }
 
 const VR_LIVERY_SWATCHES: { label: string; hex: string; color: number | null }[] = [
-  { label: 'STD', hex: '#5ce1e6', color: null },
+  { label: 'DEFAULT', hex: '#5ce1e6', color: null },
   { label: 'ROSSO', hex: '#e84a3c', color: 0xe84a3c },
   { label: 'ARANCIO', hex: '#ff5a36', color: 0xff5a36 },
   { label: 'ORO', hex: '#f2c14e', color: 0xf2c14e },
@@ -100,7 +100,7 @@ const VR_LIVERY_SWATCHES: { label: string; hex: string; color: number | null }[]
 ];
 
 const MODE_OPTIONS: { id: GameMode; label: string }[] = [
-  { id: 'evolution', label: 'EVOLUZIONE' },
+  { id: 'evolution', label: 'SFIDA EVOLUZIONE' },
   { id: 'race', label: 'GRAN PREMIO' },
   { id: 'time_attack', label: 'TIME ATTACK' },
   { id: 'free', label: 'GUIDA LIBERA' },
@@ -817,7 +817,7 @@ export class VrMenuSystem {
     ctx.fillText('5. IMPOSTAZIONI GARA & AUDIO', 32, 512);
 
     const isRace = state.selectedMode === 'race';
-    const diffLabel = state.raceDifficulty === 'easy' ? 'FACILE' : state.raceDifficulty === 'pro' ? 'PRO' : 'NORMALE';
+    const diffLabel = state.raceDifficulty === 'easy' ? 'FACILE' : state.raceDifficulty === 'pro' ? 'LEGGENDA' : 'PRO';
     const fmtLabel = state.raceFormat === 'champ8' ? 'CAMPIONATO 8' : 'GARA SINGOLA';
 
     this.drawButton('race_laps', 32, 532, 200, 68, `GIRI: ${state.raceLaps}`, { type: 'cycleLaps' }, { disabled: !isRace, fontSize: 21 });
@@ -827,7 +827,7 @@ export class VrMenuSystem {
     const track = MUSIC_TRACKS.find((t) => t.id === state.selectedMusic) ?? MUSIC_TRACKS[0];
     this.drawButton('music', 804, 532, 260, 68, 'MUSICA', { type: 'cycleMusic' }, { fontSize: 20, subLabel: track.name });
     this.drawButton('sound', 1080, 532, 138, 68, `AUDIO: ${state.soundEnabled ? 'ON' : 'OFF'}`, { type: 'toggleSound' }, { active: state.soundEnabled, fontSize: 18 });
-    this.drawButton('auto_accel', 1234, 532, 134, 68, `AUTO: ${state.autoAccel ? 'ON' : 'OFF'}`, { type: 'toggleAutoAccel' }, { active: state.autoAccel, fontSize: 18 });
+    this.drawButton('auto_accel', 1234, 532, 134, 68, `AUTO-GAS: ${state.autoAccel ? 'ON' : 'OFF'}`, { type: 'toggleAutoAccel' }, { active: state.autoAccel, fontSize: 16 });
 
     // Row 5: Primary Launch CTAs
     this.drawButton(
@@ -836,9 +836,9 @@ export class VrMenuSystem {
       646,
       390,
       110,
-      'SFIDA DEL GIORNO',
+      'SFIDA SETTIMANA',
       { type: 'startDaily' },
-      { fontSize: 24, subLabel: 'Time Attack giornaliero' },
+      { fontSize: 24, subLabel: 'Time Attack settimanale' },
     );
 
     this.drawButton(
@@ -1016,7 +1016,8 @@ export class VrMenuSystem {
       if (state.fastestLapTime) {
         ctx.fillStyle = '#5ce1e6';
         ctx.font = 'bold 28px Arial, sans-serif';
-        ctx.fillText(`MIGLIOR GIRO: ${state.fastestLapTime}`, CANVAS_W / 2, 410);
+        const holder = state.fastestLapHolder ? ` · ${state.fastestLapHolder}` : '';
+        ctx.fillText(`MIGLIOR GIRO: ${state.fastestLapTime}${holder}`, CANVAS_W / 2, 410);
       }
       if (state.lapTimes.length > 0) {
         ctx.fillStyle = '#ffd166';

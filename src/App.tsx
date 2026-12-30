@@ -689,7 +689,7 @@ export default function App() {
           break;
         case 'cycleLaps':
           setRaceLaps((prev) => {
-            const choices = [2, 3, 5];
+            const choices = [1, 3, 5, 10];
             return choices[(choices.indexOf(prev) + 1) % choices.length];
           });
           break;
