@@ -8,6 +8,7 @@ import {
   RaceDifficulty,
   RaceStandingEntry,
 } from './types';
+import { createLaserPistolRig, type VrLaserPistolRig } from './vrLaserTargets';
 
 export type VrPanelMode = 'none' | 'menu' | 'pause' | 'finish';
 
@@ -46,6 +47,9 @@ export interface VrOverlayState {
   autoAccel: boolean;
   soundEnabled: boolean;
   selectedMusic: MusicTrackId;
+  vrTargetScore?: number;
+  vrTargetsHit?: number;
+  vrTargetsTotal?: number;
 }
 
 export interface VrVisorState {
@@ -54,8 +58,10 @@ export interface VrVisorState {
   showForkPrompt: boolean;
   forkLeftName: string;
   forkRightName: string;
-  sharpTurn: 'left' | 'right' | null;
   notice: string;
+  targetScore?: number;
+  targetsHit?: number;
+  targetsTotal?: number;
 }
 
 export type VrMenuAction =
@@ -143,7 +149,12 @@ export class VrMenuSystem {
     cursor: THREE.Mesh;
     gripMesh: THREE.Mesh;
     prevTrigger: boolean;
+    handedness: 'left' | 'right' | 'none';
+    inputSource: XRInputSource | null;
   }[] = [];
+
+  private readonly pistolRig: VrLaserPistolRig;
+  private laserModeActive = false;
 
   private buttons: ButtonRect[] = [];
   private hoveredId: string | null = null;
@@ -236,14 +247,31 @@ export class VrMenuSystem {
       ctrl.add(cursor);
 
       ctrl.visible = false;
-      this.controllers.push({
+      const entry = {
         group: ctrl,
         rayLine,
         cursor,
         gripMesh,
         prevTrigger: false,
+        handedness: (i === 1 ? 'right' : 'left') as 'left' | 'right' | 'none',
+        inputSource: null as XRInputSource | null,
+      };
+      ctrl.addEventListener('connected', (event) => {
+        const data = (event as { data?: XRInputSource }).data;
+        if (data) {
+          entry.inputSource = data;
+          entry.handedness = data.handedness === 'left' || data.handedness === 'right' ? data.handedness : 'none';
+        }
       });
+      ctrl.addEventListener('disconnected', () => {
+        entry.inputSource = null;
+      });
+      this.controllers.push(entry);
     }
+
+    this.pistolRig = createLaserPistolRig();
+    this.pistolRig.group.visible = false;
+    (this.controllers[1]?.group ?? this.controllers[0]?.group)?.add(this.pistolRig.group);
 
     this.visorCanvas = document.createElement('canvas');
     this.visorCanvas.width = 920;
@@ -271,10 +299,7 @@ export class VrMenuSystem {
     this.panelMode = mode;
     const visible = mode !== 'none';
     this.root.visible = visible;
-    for (const c of this.controllers) {
-      c.group.visible = visible;
-      if (!visible) c.cursor.visible = false;
-    }
+    this.syncControllerVisuals();
     if (mode === 'menu') {
       this.root.position.set(-0.68, 0.08, -2.05);
       this.root.rotation.y = 0.22;
@@ -295,6 +320,104 @@ export class VrMenuSystem {
       this.hoveredId = null;
       this.lastStateKey = '';
       this.dirty = true;
+    }
+  }
+
+  private getRightControllerEntry() {
+    return (
+      this.controllers.find((c) => c.handedness === 'right') ??
+      this.controllers[1] ??
+      this.controllers[0] ??
+      null
+    );
+  }
+
+  private syncControllerVisuals() {
+    const panelVisible = this.panelMode !== 'none';
+    if (panelVisible) {
+      this.pistolRig.group.visible = false;
+      for (const c of this.controllers) {
+        c.group.visible = true;
+        c.gripMesh.visible = true;
+        c.rayLine.visible = true;
+      }
+      return;
+    }
+    if (this.laserModeActive) {
+      const rightCtrl = this.getRightControllerEntry();
+      for (const c of this.controllers) {
+        const isRight = c === rightCtrl;
+        c.group.visible = isRight;
+        c.gripMesh.visible = false;
+        c.rayLine.visible = false;
+        c.cursor.visible = false;
+      }
+      if (rightCtrl) {
+        if (this.pistolRig.group.parent !== rightCtrl.group) {
+          rightCtrl.group.add(this.pistolRig.group);
+        }
+        this.pistolRig.group.visible = true;
+      }
+      return;
+    }
+    this.pistolRig.group.visible = false;
+    for (const c of this.controllers) {
+      c.group.visible = false;
+      c.cursor.visible = false;
+    }
+  }
+
+  public setLaserPistolMode(active: boolean) {
+    if (this.laserModeActive === active) return;
+    this.laserModeActive = active;
+    this.syncControllerVisuals();
+  }
+
+  public getRightPistolWorldRay(outOrigin: THREE.Vector3, outDir: THREE.Vector3): boolean {
+    const rightCtrl = this.getRightControllerEntry();
+    if (!rightCtrl || !this.pistolRig.group.visible) return false;
+    rightCtrl.group.updateMatrixWorld(true);
+    this.pistolRig.body.updateMatrixWorld(true);
+    outOrigin.copy(this.pistolRig.muzzleLocalOffset).applyMatrix4(this.pistolRig.body.matrixWorld);
+    this.tempMatrix.identity().extractRotation(rightCtrl.group.matrixWorld);
+    outDir.set(0, 0, -1).applyMatrix4(this.tempMatrix).normalize();
+    return true;
+  }
+
+  public updateLaserPistolVisual(hitDistance: number | null, recoil: number, flashActive: boolean) {
+    const aimLen = hitDistance !== null ? Math.max(0.4, hitDistance) : 65;
+    const posAttr = this.pistolRig.aimLine.geometry.attributes.position as THREE.BufferAttribute;
+    const m = this.pistolRig.muzzleLocalOffset;
+    posAttr.setXYZ(1, m.x, m.y, m.z - aimLen);
+    posAttr.needsUpdate = true;
+
+    if (hitDistance !== null) {
+      this.pistolRig.aimDot.visible = true;
+      this.pistolRig.aimDot.position.set(m.x, m.y, m.z - hitDistance);
+      (this.pistolRig.aimLine.material as THREE.LineBasicMaterial).color.setHex(0xffd166);
+      (this.pistolRig.aimLine.material as THREE.LineBasicMaterial).opacity = 0.85;
+    } else {
+      this.pistolRig.aimDot.visible = false;
+      (this.pistolRig.aimLine.material as THREE.LineBasicMaterial).color.setHex(0x00f5d4);
+      (this.pistolRig.aimLine.material as THREE.LineBasicMaterial).opacity = 0.42;
+    }
+
+    this.pistolRig.body.position.z = recoil * 0.036;
+    this.pistolRig.body.rotation.x = recoil * 0.16;
+    this.pistolRig.muzzleFlash.visible = flashActive;
+  }
+
+  public pulseRightHaptic(strength = 0.45, durationMs = 35) {
+    const rightCtrl = this.getRightControllerEntry();
+    if (rightCtrl?.inputSource) {
+      try {
+        const actuator = (rightCtrl.inputSource.gamepad as Gamepad & {
+          hapticActuators?: { pulse: (val: number, dur: number) => void }[];
+        } | undefined)?.hapticActuators?.[0];
+        actuator?.pulse(strength, durationMs);
+      } catch {
+        // Ignore unsupported haptics
+      }
     }
   }
 
@@ -481,16 +604,16 @@ export class VrMenuSystem {
     }
     const hasCountdown = state.raceCountdown > 0;
     const hasFork = state.showForkPrompt;
-    const hasTurn = state.sharpTurn !== null;
     const hasNotice = state.notice.trim().length > 0;
-    if (!hasCountdown && !hasFork && !hasTurn && !hasNotice) {
+    const hasTargets = (state.targetsTotal ?? 0) > 0;
+    if (!hasCountdown && !hasFork && !hasNotice && !hasTargets) {
       this.visorMesh.visible = false;
       return;
     }
 
     this.visorMesh.visible = true;
     const step = hasCountdown ? Math.ceil(state.raceCountdown / 0.8) : 0;
-    const key = `${step}|${hasFork ? `${state.forkLeftName}:${state.forkRightName}` : ''}|${state.sharpTurn ?? ''}|${state.notice}`;
+    const key = `${step}|${hasFork ? `${state.forkLeftName}:${state.forkRightName}` : ''}|${state.notice}|${hasTargets ? `${state.targetsHit ?? 0}/${state.targetsTotal}:${state.targetScore ?? 0}` : ''}`;
     if (key === this.lastVisorKey) return;
     this.lastVisorKey = key;
 
@@ -510,10 +633,13 @@ export class VrMenuSystem {
       this.roundRectOn(ctx, w / 2 - 140, 20, 280, 175, 22);
       ctx.stroke();
       ctx.fillStyle = col;
-      ctx.font = 'bold 110px Arial, sans-serif';
+      ctx.font = 'bold 92px Arial, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, w / 2, 112);
+      ctx.fillText(label, w / 2, 94);
+      ctx.fillStyle = '#ffd166';
+      ctx.font = 'bold 20px Arial, sans-serif';
+      ctx.fillText('TIENI GAS PER PARTENZA RAZZO!', w / 2, 166);
     } else if (hasFork) {
       ctx.fillStyle = 'rgba(8, 16, 24, 0.86)';
       this.roundRectOn(ctx, 70, 34, w - 140, 146, 18);
@@ -526,37 +652,41 @@ export class VrMenuSystem {
       ctx.font = 'bold 24px Arial, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('BIVIO IMMINENTE', w / 2, 68);
+      ctx.fillText('BIVIO GATE', w / 2, 68);
       ctx.fillStyle = '#5ce1e6';
       ctx.font = 'bold 34px Arial, sans-serif';
       ctx.fillText(`← ${state.forkLeftName}   |   ${state.forkRightName} →`, w / 2, 126);
-    } else if (hasTurn) {
-      const isLeft = state.sharpTurn === 'left';
-      ctx.fillStyle = 'rgba(42, 16, 16, 0.88)';
-      this.roundRectOn(ctx, 170, 42, w - 340, 130, 18);
-      ctx.fill();
-      ctx.strokeStyle = '#ff5a36';
-      ctx.lineWidth = 4;
-      this.roundRectOn(ctx, 170, 42, w - 340, 130, 18);
-      ctx.stroke();
-      ctx.fillStyle = '#ffd166';
-      ctx.font = 'bold 38px Arial, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(isLeft ? '<<< CURVA STRETTA SX' : 'CURVA STRETTA DX >>>', w / 2, 108);
     } else if (hasNotice) {
       ctx.fillStyle = 'rgba(8, 16, 24, 0.82)';
-      this.roundRectOn(ctx, 120, 56, w - 240, 108, 16);
+      this.roundRectOn(ctx, 120, 68, w - 240, 108, 16);
       ctx.fill();
       ctx.strokeStyle = '#5ce1e6';
       ctx.lineWidth = 3;
-      this.roundRectOn(ctx, 120, 56, w - 240, 108, 16);
+      this.roundRectOn(ctx, 120, 68, w - 240, 108, 16);
       ctx.stroke();
       ctx.fillStyle = '#f7f7f2';
       ctx.font = 'bold 34px Arial, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(state.notice.slice(0, 40), w / 2, 110);
+      ctx.fillText(state.notice.slice(0, 40), w / 2, 122);
+    }
+
+    if (hasTargets && !hasCountdown) {
+      const hit = state.targetsHit ?? 0;
+      const total = state.targetsTotal ?? 30;
+      const score = state.targetScore ?? 0;
+      ctx.fillStyle = 'rgba(8, 16, 24, 0.84)';
+      this.roundRectOn(ctx, w / 2 - 220, 6, 440, 50, 14);
+      ctx.fill();
+      ctx.strokeStyle = hit >= total ? '#ffd166' : '#00f5d4';
+      ctx.lineWidth = 2.5;
+      this.roundRectOn(ctx, w / 2 - 220, 6, 440, 50, 14);
+      ctx.stroke();
+      ctx.fillStyle = hit >= total ? '#ffd166' : '#00f5d4';
+      ctx.font = 'bold 24px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`BERSAGLI ${hit}/${total}  ·  ${score} PT`, w / 2, 31);
     }
     this.visorTexture.needsUpdate = true;
   }
@@ -836,9 +966,9 @@ export class VrMenuSystem {
       646,
       390,
       110,
-      'SFIDA SETTIMANA',
+      'SFIDA DELLA SETTIMANA',
       { type: 'startDaily' },
-      { fontSize: 24, subLabel: 'Time Attack settimanale' },
+      { fontSize: 22, subLabel: 'Time Attack settimanale' },
     );
 
     this.drawButton(
@@ -897,7 +1027,15 @@ export class VrMenuSystem {
 
     ctx.fillStyle = '#9eb3bf';
     ctx.font = '600 24px Arial, sans-serif';
-    ctx.fillText('Il cronometro è fermo. Punta con il laser o premi Y per riprendere.', CANVAS_W / 2, 206);
+    if (state.gameMode === 'time_attack' && (state.vrTargetsTotal ?? 0) > 0) {
+      ctx.fillText(
+        `BERSAGLI: ${state.vrTargetsHit ?? 0}/${state.vrTargetsTotal} (${state.vrTargetScore ?? 0} PT) · Stick SX: Guida/Gas · Grilletto DX: Pistola Laser`,
+        CANVAS_W / 2,
+        206,
+      );
+    } else {
+      ctx.fillText('Il cronometro è fermo. Punta con il laser o premi Y per riprendere.', CANVAS_W / 2, 206);
+    }
 
     // Quick settings row
     const track = MUSIC_TRACKS.find((t) => t.id === state.selectedMusic) ?? MUSIC_TRACKS[0];
@@ -906,9 +1044,9 @@ export class VrMenuSystem {
     this.drawButton('p_music', 860, 276, 400, 92, 'MUSICA', { type: 'cycleMusic' }, { fontSize: 22, subLabel: track.name });
 
     // Primary Actions
-    this.drawButton('p_resume', 240, 420, 920, 124, 'RIPRENDI GARA', { type: 'resume' }, { primary: true, fontSize: 38 });
+    this.drawButton('p_resume', 240, 420, 920, 124, 'RIPRENDI', { type: 'resume' }, { primary: true, fontSize: 38 });
     this.drawButton('p_restart', 240, 574, 444, 100, 'RIAVVIA', { type: 'restart' }, { fontSize: 28 });
-    this.drawButton('p_menu', 716, 574, 444, 100, 'TORNA AL MENU 3D', { type: 'openMenu' }, { fontSize: 28 });
+    this.drawButton('p_menu', 716, 574, 444, 100, 'MENU', { type: 'openMenu' }, { fontSize: 28 });
 
     // Utility bottom row
     this.drawButton('p_recenter', 360, 712, 320, 76, 'RICENTRA VR', { type: 'recenter' }, { fontSize: 22 });
@@ -940,20 +1078,20 @@ export class VrMenuSystem {
       : '';
     ctx.fillText(`${stageTxt}${state.levelName} · ${state.carName}`, CANVAS_W / 2, 54);
 
-    let headline = 'SESSIONE COMPLETATA';
+    let headline = 'SESSIONE TERMINATA';
     if (state.gameOver) {
       headline = 'TEMPO SCADUTO';
     } else if (state.gameMode === 'race') {
       headline =
         state.position === 1
-          ? "1° CLASSIFICATO · COPPA D'ORO!"
+          ? '1° POSTO!'
           : state.position === 2
-            ? "2° CLASSIFICATO · ARGENTO"
+            ? '2° POSTO!'
             : state.position === 3
-              ? '3° CLASSIFICATO · BRONZO'
-              : `${state.position}° CLASSIFICATO`;
+              ? '3° POSTO!'
+              : `${state.position}° POSTO`;
     } else if (state.gameMode === 'evolution') {
-      headline = 'EVOLUZIONE COMPLETATA!';
+      headline = 'TITOLI DI CODA';
     } else if (state.gameMode === 'time_attack') {
       headline = 'GIRO COMPLETATO!';
     }
@@ -1023,17 +1161,33 @@ export class VrMenuSystem {
         ctx.fillStyle = '#ffd166';
         ctx.font = '600 22px monospace';
         ctx.fillText(`GIRI: ${state.lapTimes.slice(-4).join('  ·  ')}`, CANVAS_W / 2, 480);
+      } else if (state.gameMode === 'evolution' && state.finished) {
+        ctx.fillStyle = '#9eb3bf';
+        ctx.font = '600 22px Arial, sans-serif';
+        ctx.fillText('GIOCO REALIZZATO DA Gennaro Mogavero e Camilla&Leonardo.', CANVAS_W / 2, 480);
+      }
+      if (state.gameMode === 'time_attack' && (state.vrTargetsTotal ?? 0) > 0) {
+        ctx.fillStyle = '#00f5d4';
+        ctx.font = 'bold 28px Arial, sans-serif';
+        ctx.fillText(
+          `BERSAGLI LASER: ${state.vrTargetsHit ?? 0}/${state.vrTargetsTotal} · ${state.vrTargetScore ?? 0} PUNTI`,
+          CANVAS_W / 2,
+          536,
+        );
       }
     }
 
     // Action Buttons
     if (state.canAdvanceRace && state.finished) {
-      this.drawButton('f_next', 64, 616, 420, 114, 'PROSSIMA TAPPA', { type: 'nextStage' }, { primary: true, fontSize: 28 });
-      this.drawButton('f_restart', 508, 616, 390, 114, 'RIAVVIA', { type: 'restart' }, { fontSize: 28 });
-      this.drawButton('f_menu', 922, 616, 414, 114, 'TORNA AL MENU 3D', { type: 'openMenu' }, { fontSize: 26 });
+      const nextLabel = state.isChampionship
+        ? `PROSSIMA GARA (${state.championshipStage + 2}/${state.championshipTotalStages})`
+        : 'PROSSIMA PISTA';
+      this.drawButton('f_next', 64, 616, 420, 114, nextLabel, { type: 'nextStage' }, { primary: true, fontSize: 28 });
+      this.drawButton('f_restart', 508, 616, 390, 114, 'RIPARTI', { type: 'restart' }, { fontSize: 28 });
+      this.drawButton('f_menu', 922, 616, 414, 114, 'MENU', { type: 'openMenu' }, { fontSize: 26 });
     } else {
-      this.drawButton('f_restart', 120, 616, 560, 114, 'RIAVVIA GARA', { type: 'restart' }, { primary: true, fontSize: 32 });
-      this.drawButton('f_menu', 720, 616, 560, 114, 'TORNA AL MENU 3D', { type: 'openMenu' }, { fontSize: 30 });
+      this.drawButton('f_restart', 120, 616, 560, 114, 'RIPARTI', { type: 'restart' }, { primary: true, fontSize: 32 });
+      this.drawButton('f_menu', 720, 616, 560, 114, 'MENU', { type: 'openMenu' }, { fontSize: 30 });
     }
 
     this.drawButton('f_exit', 520, 754, 360, 70, 'ESCI DA VR', { type: 'exitVR' }, { danger: true, fontSize: 21 });
@@ -1042,6 +1196,7 @@ export class VrMenuSystem {
   }
 
   public dispose() {
+    this.pistolRig.dispose();
     this.panelMesh.geometry.dispose();
     (this.panelMesh.material as THREE.Material).dispose();
     this.texture.dispose();

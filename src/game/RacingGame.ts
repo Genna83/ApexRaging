@@ -131,6 +131,7 @@ import { updateExoticBiomeAnimations } from './exoticBiomes';
 import { updateMarsAnimations } from './marsBiome';
 import { buildBiomeWorld, buildTransitionZone } from './worldBuilder';
 import { updateWorldPropAnimations } from './worldProps';
+import { VrLaserTargetSystem } from './vrLaserTargets';
 import { VrMenuAction, VrMenuState, VrMenuSystem, VrOverlayState } from './vrUi';
 
 const CIRCUIT_START_OFFSET_METERS = 12;
@@ -153,13 +154,19 @@ export class RacingGame {
   private camAppliedOffset = new THREE.Vector3();
   private vrRig = new THREE.Group();
   private vrMenu!: VrMenuSystem;
+  private vrLaserSystem!: VrLaserTargetSystem;
   private vrSupported = false;
   private vrActive = false;
   private vrSession: XRSession | null = null;
   private vrHeadOffset = new THREE.Vector3();
   private prevVrFirePressed = false;
+  private prevVrLaserFirePressed = false;
   private prevVrRecenterPressed = false;
   private prevVrPausePressed = false;
+  private vrLaserRecoil = 0;
+  private vrLaserFlashTimer = 0;
+  private readonly vrRayOrigin = new THREE.Vector3();
+  private readonly vrRayDir = new THREE.Vector3();
   private vrRaceLaps = 3;
   private vrRaceDifficulty: RaceDifficulty = 'normal';
   private vrRaceFormat: 'single' | 'champ8' = 'single';
@@ -389,6 +396,7 @@ export class RacingGame {
     this.renderer.xr.setReferenceSpaceType('local');
     this.scene.add(this.vrRig);
     this.vrMenu = new VrMenuSystem(this.renderer, this.vrRig, (action) => this.handleVrMenuAction(action));
+    this.vrLaserSystem = new VrLaserTargetSystem(this.scene);
     this.renderer.domElement.className = 'game-canvas-element';
     mount.appendChild(this.renderer.domElement);
 
@@ -872,6 +880,8 @@ export class RacingGame {
       session.addEventListener('end', () => {
         this.vrSession = null;
         this.vrActive = false;
+        this.vrMenu.setLaserPistolMode(false);
+        this.vrLaserSystem.clear();
         this.vrMenu.setVisible(false);
         if (this.disposed) return;
         this.applyQualityTier('high');
@@ -893,6 +903,7 @@ export class RacingGame {
         this.emitHud(true);
       });
       await this.renderer.xr.setSession(session);
+      this.syncVrLaserTargets();
       this.emitHud(true);
     } catch {
       this.vrSession = null;
@@ -991,6 +1002,7 @@ export class RacingGame {
   openMenu() {
     this.started = false;
     this.paused = false;
+    this.syncVrLaserTargets();
     this.keys = {};
     this.virtualControls = {
       accelerate: false,
@@ -2516,9 +2528,46 @@ export class RacingGame {
     } else {
       this.resetCamera(this.mode === 'cockpit' ? 'chase' : this.mode);
     }
+    this.syncVrLaserTargets();
     this.clock.getDelta();
     this.emitHud(true);
     this.schedulePreload();
+  }
+
+  private syncVrLaserTargets() {
+    if (!this.vrLaserSystem) return;
+    if (this.renderer.xr.isPresenting && this.started && this.gameMode === 'time_attack' && this.activeCircuit) {
+      this.vrLaserSystem.spawnForCircuit(this.activeCircuit);
+      this.prevVrLaserFirePressed = false;
+      this.vrLaserRecoil = 0;
+      this.vrLaserFlashTimer = 0;
+      this.notice = 'PISTOLA LASER PRONTA! 30 BERSAGLI (+10 PT)';
+      this.noticeTimer = 3.2;
+    } else {
+      this.vrLaserSystem.clear();
+      this.vrMenu.setLaserPistolMode(false);
+    }
+  }
+
+  private fireVrLaserPistol() {
+    if (!this.vrLaserSystem.hasTargets()) return;
+    if (!this.vrMenu.getRightPistolWorldRay(this.vrRayOrigin, this.vrRayDir)) return;
+    this.audio.ensureAudio();
+    this.audio.playLaserShotSound();
+    this.vrLaserRecoil = 1;
+    this.vrLaserFlashTimer = 0.06;
+    const res = this.vrLaserSystem.fireShot(this.vrRayOrigin, this.vrRayDir);
+    if (res.hit) {
+      this.audio.playTargetHitSound(res.hitCount);
+      this.vrMenu.pulseRightHaptic(0.85, 55);
+      this.notice =
+        res.hitCount >= res.totalCount
+          ? `TUTTI I ${res.totalCount} BERSAGLI! ${res.score} PT!`
+          : `+10 PT · BERSAGLI ${res.hitCount}/${res.totalCount} (${res.score} PT)`;
+      this.noticeTimer = 1.6;
+    } else {
+      this.vrMenu.pulseRightHaptic(0.28, 22);
+    }
   }
 
   private readVRControllerInput() {
@@ -2533,21 +2582,38 @@ export class RacingGame {
     let recenterPressed = false;
     let pausePressed = false;
 
+    const isLaserTimeAttack =
+      this.gameMode === 'time_attack' &&
+      this.started &&
+      !this.paused &&
+      !this.gameOver &&
+      !this.finished;
+    let laserFirePressed = false;
+
     for (const source of session.inputSources) {
       const gp = source.gamepad;
       if (!gp) continue;
       if (source.handedness === 'right') {
         const trigger = gp.buttons[0]?.value ?? 0;
-        if (trigger > 0.06) throttle = Math.max(throttle, clamp(trigger, 0, 1));
+        if (isLaserTimeAttack) {
+          if (trigger > 0.45 || gp.buttons[0]?.pressed) laserFirePressed = true;
+        } else if (trigger > 0.06) {
+          throttle = Math.max(throttle, clamp(trigger, 0, 1));
+        }
         if (gp.buttons[1]?.pressed || gp.buttons[4]?.pressed) boost = true; // Grip or A -> Boost
         if (gp.buttons[5]?.pressed) firePressed = true; // B -> Fire missile
         if (gp.buttons[3]?.pressed) recenterPressed = true; // Right stick click -> Recenter VR
       } else if (source.handedness === 'left') {
         const trigger = gp.buttons[0]?.value ?? 0;
         if (trigger > 0.06) brake = Math.max(brake, clamp(trigger, 0, 1));
-        // Meta Quest Touch thumbstick is axes[2], fallback to axes[0]
+        // Meta Quest Touch thumbstick is axes[2]/axes[3], fallback to axes[0]/axes[1]
         const rawX = Math.abs(gp.axes[2] ?? 0) > Math.abs(gp.axes[0] ?? 0) ? (gp.axes[2] ?? 0) : (gp.axes[0] ?? 0);
         if (Math.abs(rawX) > 0.14) steer = -clamp(rawX, -1, 1);
+        if (isLaserTimeAttack) {
+          const rawY = Math.abs(gp.axes[3] ?? 0) > Math.abs(gp.axes[1] ?? 0) ? (gp.axes[3] ?? 0) : (gp.axes[1] ?? 0);
+          if (rawY < -0.14) throttle = Math.max(throttle, clamp(-rawY, 0, 1));
+          else if (rawY > 0.25) brake = Math.max(brake, clamp((rawY - 0.15) / 0.85, 0, 1));
+        }
         if (gp.buttons[1]?.pressed || gp.buttons[4]?.pressed) handbrake = true; // Left grip or X -> Handbrake
         if (gp.buttons[5]?.pressed) pausePressed = true; // Y -> Pause / Resume in VR
         if (gp.buttons[3]?.pressed) recenterPressed = true; // Left stick click -> Recenter VR
@@ -2557,6 +2623,9 @@ export class RacingGame {
     if (pausePressed && !this.prevVrPausePressed && this.started && !this.gameOver && !this.finished) {
       this.togglePause();
     }
+    if (isLaserTimeAttack && laserFirePressed && !this.prevVrLaserFirePressed) {
+      this.fireVrLaserPistol();
+    }
     if (firePressed && !this.prevVrFirePressed && this.started && !this.paused && !this.gameOver && !this.finished) {
       this.fireMissile();
     }
@@ -2564,6 +2633,7 @@ export class RacingGame {
       this.recenterVR();
     }
     this.prevVrPausePressed = pausePressed;
+    this.prevVrLaserFirePressed = laserFirePressed;
     this.prevVrFirePressed = firePressed;
     this.prevVrRecenterPressed = recenterPressed;
     return { throttle, brake, steer, handbrake, boost };
@@ -3238,6 +3308,14 @@ export class RacingGame {
             this.notice = `GIRO COMPLETATO · ${lapFormatted}`;
             this.noticeTimer = 2.0;
             this.audio.playGateSound();
+          }
+          if (this.renderer.xr.isPresenting && this.gameMode === 'time_attack' && this.vrLaserSystem.hasTargets()) {
+            const hit = this.vrLaserSystem.getHitCount();
+            const total = this.vrLaserSystem.getTotalCount();
+            const score = this.vrLaserSystem.getScore();
+            this.notice = `${this.notice} · ${score} PT (${hit}/${total})`;
+            this.noticeTimer = 3.0;
+            this.vrLaserSystem.resetTargets();
           }
           this.ghostSamples = [];
           this.ghostRecordTimer = 0;
@@ -4944,6 +5022,7 @@ export class RacingGame {
     this.updateTunnelDarkness(dt);
     this.updateAudio();
     if (this.started || this.renderer.xr.isPresenting) this.updateCamera(dt);
+    this.updateVrLaserState(dt);
     this.updateVrUi();
     this.lightingRig.skyMesh.position.copy(this.renderer.xr.isPresenting ? this.vrRig.position : this.camera.position);
     this.updateCockpitDashboard(dt);
@@ -4974,7 +5053,35 @@ export class RacingGame {
       autoAccel: this.autoAccel,
       soundEnabled: this.audio.soundOn,
       selectedMusic: this.audio.getMusicTrack(),
+      vrTargetScore: this.vrLaserSystem?.getScore() ?? 0,
+      vrTargetsHit: this.vrLaserSystem?.getHitCount() ?? 0,
+      vrTargetsTotal: this.vrLaserSystem?.getTotalCount() ?? 0,
     };
+  }
+
+  private updateVrLaserState(dt: number) {
+    const isLaserActive =
+      this.renderer.xr.isPresenting &&
+      this.started &&
+      !this.paused &&
+      !this.gameOver &&
+      !this.finished &&
+      this.gameMode === 'time_attack' &&
+      this.vrLaserSystem.hasTargets();
+
+    this.vrMenu.setLaserPistolMode(isLaserActive);
+    if (!isLaserActive) return;
+
+    this.vrLaserSystem.update(dt);
+    this.vrLaserRecoil = Math.max(0, this.vrLaserRecoil - dt * 8);
+    this.vrLaserFlashTimer = Math.max(0, this.vrLaserFlashTimer - dt);
+
+    let aimHitDist: number | null = null;
+    if (this.vrMenu.getRightPistolWorldRay(this.vrRayOrigin, this.vrRayDir)) {
+      const aim = this.vrLaserSystem.findAimTarget(this.vrRayOrigin, this.vrRayDir);
+      if (aim) aimHitDist = aim.distance;
+    }
+    this.vrMenu.updateLaserPistolVisual(aimHitDist, this.vrLaserRecoil, this.vrLaserFlashTimer > 0);
   }
 
   private updateVrUi() {
@@ -4986,7 +5093,6 @@ export class RacingGame {
         showForkPrompt: false,
         forkLeftName: '',
         forkRightName: '',
-        sharpTurn: null,
         notice: '',
       });
       return;
@@ -5001,7 +5107,6 @@ export class RacingGame {
         showForkPrompt: false,
         forkLeftName: '',
         forkRightName: '',
-        sharpTurn: null,
         notice: '',
       });
       return;
@@ -5016,7 +5121,6 @@ export class RacingGame {
         showForkPrompt: false,
         forkLeftName: '',
         forkRightName: '',
-        sharpTurn: null,
         notice: '',
       });
       return;
@@ -5031,7 +5135,6 @@ export class RacingGame {
         showForkPrompt: false,
         forkLeftName: '',
         forkRightName: '',
-        sharpTurn: null,
         notice: '',
       });
       return;
@@ -5051,8 +5154,10 @@ export class RacingGame {
       showForkPrompt,
       forkLeftName: LEVELS[this.getNextLevelIndex('left')].name,
       forkRightName: LEVELS[this.getNextLevelIndex('right')].name,
-      sharpTurn: this.computeSharpTurn(),
       notice: this.notice,
+      targetScore: this.gameMode === 'time_attack' ? this.vrLaserSystem.getScore() : 0,
+      targetsHit: this.gameMode === 'time_attack' ? this.vrLaserSystem.getHitCount() : 0,
+      targetsTotal: this.gameMode === 'time_attack' ? this.vrLaserSystem.getTotalCount() : 0,
     });
   }
 
@@ -5440,6 +5545,7 @@ export class RacingGame {
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointercancel', this.onPointerUp);
     this.vrMenu.dispose();
+    this.vrLaserSystem.dispose();
     this.audio.dispose();
     if (this.outgoingEnvironment) {
       this.disposeEnvironment(this.outgoingEnvironment);

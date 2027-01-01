@@ -19,6 +19,11 @@ import {
   formatRaceTime,
 } from '../src/game/raceTelemetry.ts';
 import { getNextBiomeIndex, lerpAngle, LEVELS } from '../src/game/types.ts';
+import {
+  VR_LASER_POINTS_PER_TARGET,
+  VR_LASER_TARGET_COUNT,
+  VrLaserTargetSystem,
+} from '../src/game/vrLaserTargets.ts';
 import { validateRunRecord } from '../src/lib/supabase.ts';
 
 test('FixedTimestepAccumulator runs equivalent physics time at 30Hz, 60Hz, and 120Hz', () => {
@@ -266,4 +271,45 @@ test('validateRunRecord rejects implausible or cheated times and accepts valid r
     validateRunRecord({ runKey: 'r3', bestTimeMs: 42000, totalTimeMs: 126000, lapsCompleted: 3, maxLevel: 4 }).valid,
     true,
   );
+});
+
+test('VrLaserTargetSystem spawns 30 targets along circuit and awards 10 points per hit', () => {
+  const scene = new THREE.Scene();
+  const sys = new VrLaserTargetSystem(scene);
+  const circuit = getCircuit(0);
+  sys.spawnForCircuit(circuit);
+
+  assert.equal(sys.getTotalCount(), VR_LASER_TARGET_COUNT);
+  assert.equal(VR_LASER_TARGET_COUNT, 30);
+  assert.equal(VR_LASER_POINTS_PER_TARGET, 10);
+  assert.equal(sys.getScore(), 0);
+  assert.equal(sys.getHitCount(), 0);
+
+  // Locate the first target by sampling along the expected first target s
+  const startOffset = 35;
+  const usableLen = Math.max(200, circuit.totalLength - 80);
+  const firstS = (startOffset + 45 + (0.5 / 30) * usableLen) % circuit.totalLength;
+  const pt = circuitPointAt(circuit, firstS, -10.5);
+  const origin = new THREE.Vector3(pt.pos.x, pt.pos.y + 2.6, pt.pos.z + 12);
+  const dir = new THREE.Vector3(0, 0, -1).normalize();
+
+  const shot1 = sys.fireShot(origin, dir);
+  assert.equal(shot1.hit, true);
+  assert.equal(shot1.pointsAwarded, 10);
+  assert.equal(shot1.score, 10);
+  assert.equal(shot1.hitCount, 1);
+
+  // Shooting the same spot again should miss since the target is already destroyed
+  const shot2 = sys.fireShot(origin, dir);
+  assert.equal(shot2.hit, false);
+  assert.equal(shot2.score, 10);
+
+  sys.resetTargets();
+  assert.equal(sys.getScore(), 0);
+  assert.equal(sys.getHitCount(), 0);
+  const shotAfterReset = sys.fireShot(origin, dir);
+  assert.equal(shotAfterReset.hit, true);
+  assert.equal(shotAfterReset.score, 10);
+
+  sys.dispose();
 });

@@ -1335,6 +1335,63 @@ export class AudioEngine {
     osc.stop(now + 0.16);
   }
 
+  playLaserShotSound() {
+    const context = this.audioContext;
+    const master = this.masterGain;
+    if (!context || !master || !this.soundOn) return;
+    const now = context.currentTime;
+    const osc = context.createOscillator();
+    const filter = context.createBiquadFilter();
+    const gain = context.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(1180, now);
+    osc.frequency.exponentialRampToValueAtTime(220, now + 0.13);
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1600, now);
+    filter.Q.setValueAtTime(2.2, now);
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(master);
+    this.autoDisconnect(osc, gain);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  playTargetHitSound(hitCount = 1) {
+    const context = this.audioContext;
+    const master = this.masterGain;
+    if (!context || !master || !this.soundOn) return;
+    const now = context.currentTime;
+    const baseFreq = 660 + Math.min(12, hitCount) * 28;
+
+    const osc1 = context.createOscillator();
+    const gain1 = context.createGain();
+    osc1.type = 'triangle';
+    osc1.frequency.setValueAtTime(baseFreq, now);
+    osc1.frequency.exponentialRampToValueAtTime(baseFreq * 1.5, now + 0.09);
+    gain1.gain.setValueAtTime(0.14, now);
+    gain1.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+    osc1.connect(gain1);
+    gain1.connect(master);
+    this.autoDisconnect(osc1, gain1);
+    osc1.start(now);
+    osc1.stop(now + 0.17);
+
+    const osc2 = context.createOscillator();
+    const gain2 = context.createGain();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(baseFreq * 2, now + 0.04);
+    gain2.gain.setValueAtTime(0.09, now + 0.04);
+    gain2.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    osc2.connect(gain2);
+    gain2.connect(master);
+    this.autoDisconnect(osc2, gain2);
+    osc2.start(now + 0.04);
+    osc2.stop(now + 0.23);
+  }
+
   dispose() {
     this.audioSources.forEach((source) => {
       try {
